@@ -1,41 +1,48 @@
-# Project: StockScope Dynamic Data & Cloudflare D1 Integration
+# Project: StockScope Multi-Market Data Engine & DDE System
 
 ## Architecture
-- **Data Ingestion (`cron-worker`)**: Scheduled Cloudflare Worker running `runCron()`. Fetches news from sources (wallstreetcn, eastmoney, cnbc, fred, marketwatch). Uses `filter.ts` for scoring and `promoter.ts` for event promotion (`relevanceScore >= 80` OR keywords `并购/重组/政策/美联储决议`). Saves items to `auto_events`, `events`, and `calendar_events` in Cloudflare D1 `stockscope-db`.
-- **API Serverless Functions (`functions/api/`)**: Cloudflare Pages Functions accessing D1 (`env.DB`). Decoupled from static seed arrays. `events.ts` and `dashboard.ts` query D1 database first and format outputs with appropriate column name mappings and aggregations.
-- **Frontend SPA (`src/`)**: React + Vite application. Fetches dynamic market data from Pages Functions APIs (`/api/events`, `/api/dashboard`, `/api/flash-news`, etc.). Cleaned of static default fallback arrays.
+- **Backend / Edge Functions**: Cloudflare Pages Functions (`functions/api/`) and `cron-worker/` interacting with Cloudflare D1 database (`DB`).
+- **Data Engine Layer**: Multi-market quote resolution (`sh`, `sz`, `hk`, `us`, `jp`, `kr`, `tw`, `etf`), multi-source fallback (EastMoney <-> Yahoo Finance / AkShare), AI News & Sentiment aggregation (SerpAPI, Tavily, Bocha, EastMoney, WallStreetCN, CNBC, Reddit, X).
+- **Quant / DDE Analysis Layer**: Order flow classification (>100w super-large, 20-100w large, 4-20w medium, <4w small), DDX/DDY metrics, main fund ratio, control status rating calculation, D1 persistence (`fund_flow_daily`, `dde_indicators`).
+- **Frontend Layer**: React 18 + KLineCharts 9.8.11 + Recharts + Tailwind CSS. `StockDetail.jsx` (K-line aligned DDX sub-pane, flow ratio, rating), `Events.jsx` (Top20 main fund buying leaderboard), `Signals.jsx` (DDE continuous red strategy scanner).
 
 ## Feature Inventory
-Every feature from the Survey phase is assigned to a milestone.
 | # | Feature | Description | Milestone | Source |
 |---|---------|-------------|-----------|--------|
-| 1 | Cron Event Promoter & D1 Persistence | Upgrade cron-worker with promoter.ts, filter relevanceScore >= 80 or key keywords, write EventItem / CalendarItem to D1 events & calendar_events tables | M1 | ORIGINAL_REQUEST R1 |
-| 2 | Pages Functions API Decoupling & D1 Priority | Refactor functions/api/events.ts and functions/api/dashboard.ts, uncouple SEED_EVENTS/SEED_CALENDAR, map D1 snake_case fields to camelCase props | M2 | ORIGINAL_REQUEST R2 |
-| 3 | Frontend Hardcode Cleanup, Build & Pages Deploy | Clean residual static defaults in FedWatch, PCE, ImpactRadar, SectorMatrix; run npm run build; deploy to Cloudflare Pages via wrangler | M3 | ORIGINAL_REQUEST R3 |
-| 4 | E2E Testing Suite & Validation | Build comprehensive end-to-end test suite testing cron ingestion, D1 persistence, API output, and frontend integration | M_E2E | ORIGINAL_REQUEST Acceptance Criteria |
+| 1 | Multi-market Ticker Resolver | Ticker prefix conversion for sh, sz, hk, us, jp, kr, tw, etf | M1 | ORIGINAL_REQUEST §R1 |
+| 2 | Multi-source Quote Fallback | EastMoney <-> Yahoo Finance / AkShare smooth fallback when API keys missing | M1 | ORIGINAL_REQUEST §R1 |
+| 3 | AI News & Sentiment Engine | Aggregation from SerpAPI/Tavily/Bocha/EastMoney/WallStreetCN/CNBC + Reddit/X sentiment with fallback | M1 | ORIGINAL_REQUEST §R1 |
+| 4 | Cloudflare D1 Schemas | `fund_flow_daily` & `dde_indicators` tables in D1 schema.sql | M2 | ORIGINAL_REQUEST §R2 |
+| 5 | DDE Calculation Engine | Super-large, Large, Medium, Small order classification, DDX, DDY, main fund ratio, status rating | M2 | ORIGINAL_REQUEST §R2 |
+| 6 | DDE & Fund Flow API Routes | `GET /api/dde` & `GET /api/dashboard?type=dde_top` endpoints | M2 | ORIGINAL_REQUEST §R2 |
+| 7 | StockDetail DDX K-Line Sub-pane | Timeline-aligned DDX red/green bar chart, flow ratio pie/bars & rating badge under K-line | M3 | ORIGINAL_REQUEST §R3 |
+| 8 | Events Top20 Leaderboard | Top20 main fund net buying leaderboard in Events.jsx | M3 | ORIGINAL_REQUEST §R3 |
+| 9 | Signals Continuous Red Strategy | 3~5 day continuous DDE red stock scanner strategy in Signals.jsx | M3 | ORIGINAL_REQUEST §R3 |
+| 10| Clean Build Verification | `npm run build` succeeds with zero errors | M4 | ORIGINAL_REQUEST §Acceptance Criteria |
 
 ## Milestones
 | # | Name | Scope | Dependencies | Status |
 |---|------|-------|-------------|--------|
-| 1 | M1: Cron Worker Event Promoter & Persistence | Upgrade cron-worker to extract high-impact news, filter, and write to D1 events and calendar_events | none | IN_PROGRESS |
-| 2 | M2: Pages Functions Decoupling & D1 Priority | Refactor functions/api/events.ts and functions/api/dashboard.ts to query D1 dynamic data | M1 | DONE |
-| 3 | M3: Frontend Decoupling, Build & Pages Deploy | Remove hardcoded fallbacks, verify Vite build, deploy via wrangler pages deploy, verify live endpoints | M2 | IN_PROGRESS |
-| 4 | M_E2E: E2E Automated Test Suite | Requirement-driven test suite validating ingestion, D1, APIs, and build/deploy | none | IN_PROGRESS |
+| M1 | Multi-Market Data Engine | Multi-market quote resolution, Yahoo/AkShare fallback engine, AI news & sentiment functions | none | DONE |
+| M2 | DDE & Main Fund Flow Backend | D1 schemas (`fund_flow_daily`, `dde_indicators`), DDE quant formulas, D1 persistence & API routes | M1 | DONE |
+| M3 | Frontend UI Integration | K-line aligned DDX sub-pane & rating in StockDetail.jsx, Top20 leaderboard in Events.jsx, DDE red scanner in Signals.jsx | M2 | DONE |
+| M4 | Integration & Build Verification | End-to-end testing, TypeScript/Vite build check (`npm run build`), forensic audit | M1, M2, M3 | DONE |
 
 ## Interface Contracts
-### cron-worker ↔ Cloudflare D1 (`stockscope-db`)
-- `events` table columns: `id`, `title`, `time`, `date`, `category`, `impact`, `score`, `summary`, `transmission_logic`, `related_stocks`, `source`, `source_level`, `source_url`, `link_verified`, `benefited_sectors`
-- `calendar_events` table columns: `id`, `date`, `time`, `event`, `country`, `importance`, `forecast`, `previous`
-- `auto_events` table columns: `id`, `title`, `content`, `source`, `source_url`, `published_at`, `category`, `relevance_score`, `keywords`, `impact`, `is_promoted`
+### Data Engine ↔ Backend API Functions
+- Ticker Resolver: `normalizeTicker(code: string): { market: string, symbol: string, yahooSymbol: string, eastmoneySecId: string }`
+- Quote Fallback: `fetchQuoteWithFallback(ticker: string, env: Env): Promise<QuoteData>`
+- News Engine: `fetchNewsWithFallback(query: string, env: Env): Promise<NewsItem[]>`
 
-### Pages Functions (`/api/events`, `/api/dashboard`) ↔ Frontend React Components
-- `/api/events` returns `{ success: true, data: { events: EventItem[], calendar: CalendarItem[], annualCapExData: [...], pceData: [...], fedWatchData: {...} } }`
-- `/api/dashboard?type=earnings` returns `{ success: true, data: Array<{ company, earningsDate, epsEstimate, epsActual }> }`
-- `/api/dashboard?type=futures` returns `{ success: true, data: { contracts: [...], trendData: [...] } }`
-- `/api/dashboard?type=macro` returns `{ success: true, data: { fedWatch: [...], pce: [...], cpi: [...], unemployment: [...] } }`
-- `/api/dashboard?type=auto-news` returns `{ success: true, data: Array<{ title, content, score, publishedAt, sourceUrl, keywords: [...] }> }`
+### DDE API ↔ Frontend Components
+- `GET /api/dde?code=600519&days=60`:
+  Returns `{ code: string, history: Array<{ date: string, ddx: number, ddy: number, superLargeNet: number, largeNet: number, mediumNet: number, smallNet: number, mainRatio: number, rating: string }> }`
+- `GET /api/dashboard?type=dde_top&limit=20`:
+  Returns `{ topBuying: Array<{ code: string, name: string, price: number, changePercent: number, mainNetInflow: number, mainRatio: number, ddx: number, rating: string }> }`
 
 ## Code Layout
-- `cron-worker/src/index.ts`, `cron-worker/src/promoter.ts`, `cron-worker/src/filter.ts`
-- `functions/api/events.ts`, `functions/api/dashboard.ts`
-- `src/components/events/FedWatchProbabilityPanel.jsx`, `src/components/events/PceTrackerPanel.jsx`, `src/components/events/ImpactRadarChart.jsx`, `src/components/events/SectorTransmissionMatrix.jsx`
+- Backend / Functions: `functions/api/`, `cron-worker/`
+- Schemas: `schema.sql`, `migrations/`
+- Data Engine / Services: `src/services/`, `src/utils/`
+- Components: `src/components/`, `src/pages/` (StockDetail.jsx, Events.jsx, Signals.jsx)
+- Strategies: `src/strategies/`

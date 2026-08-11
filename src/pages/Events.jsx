@@ -13,6 +13,7 @@ import { EventFormModal } from '../components/events/EventFormModal';
 import { EarningsTracker } from '../components/dashboard/EarningsTracker';
 import { FuturesPositioning } from '../components/dashboard/FuturesPositioning';
 import { MacroIndicators } from '../components/dashboard/MacroIndicators';
+import { MainFundLeaderboard } from '../components/dashboard/MainFundLeaderboard';
 import { LiveFlashFeed } from '../components/events/LiveFlashFeed';
 
 const PAGE_TABS = [
@@ -492,6 +493,9 @@ export function Events() {
       {/* ===== Tab: 看板数据 ===== */}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
+          {/* 主力爆买 Top20 榜单 (DDE大单净量) */}
+          <MainFundLeaderboard />
+
           {/* Full-width: Earnings Tracker */}
           <EarningsTracker />
 

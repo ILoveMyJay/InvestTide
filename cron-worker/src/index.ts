@@ -1,4 +1,4 @@
-import type { Env, ScoredNewsItem, FuturesPosition, EarningsData, MacroIndicator } from './types';
+import type { Env, ScoredNewsItem, FuturesPosition, EarningsData, MacroIndicator, FundFlowRecord, DdeRecord } from './types';
 import { scoreAndFilter } from './filter';
 import { deduplicateAgainstDb } from './dedup';
 import { isPromotedEvent, writePromotedEvents } from './promoter';
@@ -7,6 +7,7 @@ import { isPromotedEvent, writePromotedEvents } from './promoter';
 import { fetchEastmoneyNews } from './sources/eastmoney-news';
 import { fetchEastmoneyFutures } from './sources/eastmoney-futures';
 import { fetchEastmoneyEarnings } from './sources/eastmoney-earnings';
+import { fetchEastmoneyDde } from './sources/eastmoney-dde';
 import { fetchWallstreetcnNews } from './sources/wallstreetcn';
 
 // ── 国际数据源（由另一个 subagent 创建，编译前会就绪） ──
@@ -289,6 +290,65 @@ async function writeMacroIndicator(
   }
 }
 
+/** 批量写入 DDE 大单净量与资金流向数据 */
+async function writeDdeAndFundFlow(
+  db: D1Database,
+  ddeRecords: DdeRecord[],
+  flowRecords: FundFlowRecord[],
+): Promise<void> {
+  if (!db || (ddeRecords.length === 0 && flowRecords.length === 0)) return;
+
+  try {
+    const stmtFlow = db.prepare(`
+      INSERT OR REPLACE INTO fund_flow_daily
+      (symbol, secid, trade_date, super_large_inflow, super_large_outflow, super_large_amount,
+       large_inflow, large_outflow, large_amount, medium_inflow, medium_outflow, medium_amount,
+       small_inflow, small_outflow, small_amount, main_inflow, retail_inflow, total_turnover,
+       main_net_ratio, close_price, change_pct, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `);
+
+    const stmtDde = db.prepare(`
+      INSERT OR REPLACE INTO dde_indicators
+      (symbol, secid, trade_date, ddx, ddy, ddz, main_net_ratio, super_large_net, large_net,
+       medium_net, small_net, ddx_3d, ddx_5d, ddx_10d, red_days_10d, continuous_red_days,
+       control_rating, close_price, change_pct, float_shares, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    `);
+
+    const batch: D1PreparedStatement[] = [];
+
+    for (const f of flowRecords) {
+      batch.push(
+        stmtFlow.bind(
+          f.symbol, f.secid, f.trade_date, f.super_large_inflow, f.super_large_outflow, f.super_large_amount,
+          f.large_inflow, f.large_outflow, f.large_amount, f.medium_inflow, f.medium_outflow, f.medium_amount,
+          f.small_inflow, f.small_outflow, f.small_amount, f.main_inflow, f.retail_inflow, f.total_turnover,
+          f.main_net_ratio, f.close_price, f.change_pct
+        )
+      );
+    }
+
+    for (const d of ddeRecords) {
+      batch.push(
+        stmtDde.bind(
+          d.symbol, d.secid, d.trade_date, d.ddx, d.ddy, d.ddz, d.main_net_ratio, d.super_large_net, d.large_net,
+          d.medium_net, d.small_net, d.ddx_3d, d.ddx_5d, d.ddx_10d, d.red_days_10d, d.continuous_red_days,
+          d.control_rating, d.close_price, d.change_pct, d.float_shares
+        )
+      );
+    }
+
+    const chunkSize = 400;
+    for (let i = 0; i < batch.length; i += chunkSize) {
+      await db.batch(batch.slice(i, i + chunkSize));
+    }
+    console.log(`[db] 写入 ${flowRecords.length} 条资金流与 ${ddeRecords.length} 条 DDE 指标数据`);
+  } catch (err) {
+    console.error('[db] writeDdeAndFundFlow 异常:', err);
+  }
+}
+
 /** 记录 cron 执行日志 */
 async function writeCronLog(
   db: D1Database,
@@ -417,6 +477,20 @@ async function runCron(
       }
     } else {
       console.log('[skip] FRED 数据: 上次更新 < 6h');
+    }
+
+    // 5e. DDE 大单净量与资金流向 — 距上次更新 > 12h
+    if (await isStale(env.DB, 'dde_indicators', 12, 'updated_at')) {
+      const ddeData = await safeFetch(
+        'eastmoney-dde',
+        () => fetchEastmoneyDde(30),
+        stats,
+      );
+      if (ddeData && (ddeData.flowRecords.length > 0 || ddeData.ddeRecords.length > 0)) {
+        await writeDdeAndFundFlow(env.DB, ddeData.ddeRecords, ddeData.flowRecords);
+      }
+    } else {
+      console.log('[skip] DDE 数据: 上次更新 < 12h');
     }
 
     // ────────────────────────────────────────────

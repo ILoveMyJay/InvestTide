@@ -52,6 +52,33 @@ export function SignalCard({ signal }) {
         </div>
       </div>
 
+      {/* DDE 专属指标徽章栏 */}
+      {(signal.code === 'DDE_RED' || (signal.redDays && signal.redDays > 0) || signal.controlRating || signal.ddx5d !== undefined) && (
+        <div className="flex flex-wrap items-center gap-2 text-[11px] pt-1 border-t border-border/40">
+          {(signal.redDays && signal.redDays > 0) ? (
+            <span className="px-2 py-0.5 rounded-full font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+              🔥 DDE 连红 {signal.redDays} 天
+            </span>
+          ) : null}
+          {signal.ddx5d !== undefined && (
+            <span className="px-2 py-0.5 rounded-full font-bold font-numeric bg-primary/10 text-primary border border-primary/20">
+              5日 DDX: {signal.ddx5d >= 0 ? `+${signal.ddx5d}` : signal.ddx5d}%
+            </span>
+          )}
+          {signal.controlRating && (
+            <span className={`px-2 py-0.5 rounded-full font-bold border ${
+              signal.controlRating === '高度控盘' ? 'bg-purple-500/15 text-purple-400 border-purple-500/30' :
+              signal.controlRating === '主力建仓' ? 'bg-rose-500/15 text-rose-400 border-rose-500/30' :
+              signal.controlRating === '震荡洗盘' ? 'bg-amber-500/15 text-amber-400 border-amber-500/30' :
+              signal.controlRating === '主力出货' ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' :
+              'bg-secondary text-muted-foreground border-border'
+            }`}>
+              {signal.controlRating}
+            </span>
+          )}
+        </div>
+      )}
+
       {/* 触发价格与日期 */}
       <div className="flex items-center justify-between text-xs pt-1 border-t border-border/40 font-numeric text-muted-foreground">
         <span>触发日期：{signal.date}</span>

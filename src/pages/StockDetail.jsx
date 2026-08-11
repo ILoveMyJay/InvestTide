@@ -9,6 +9,7 @@ import { useWatchlist } from '../hooks/useWatchlist';
 
 import { StockHeader } from '../components/stock/StockHeader';
 import { KLineChart } from '../components/charts/KLineChart';
+import { DdeDashboardPanel } from '../components/stock/DdeDashboardPanel';
 import { IndustryChain } from '../components/stock/IndustryChain';
 import { FundFlowDetail } from '../components/stock/FundFlowDetail';
 import { SignalCard } from '../components/signals/SignalCard';
@@ -26,6 +27,8 @@ export function StockDetail({ setLastUpdated }) {
   const [stockQuote, setStockQuote] = useState({});
   const [klineData, setKlineData] = useState([]);
   const [flowData, setFlowData] = useState([]);
+  const [ddeSummary, setDdeSummary] = useState(null);
+  const [ddeHistory, setDdeHistory] = useState([]);
   const [signals, setSignals] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -59,18 +62,50 @@ export function StockDetail({ setLastUpdated }) {
     }
   };
 
-  // 加载个股 K 线与资金流向
+  // 加载个股 K 线、资金流向与 DDE 大单净量
   const loadKlineAndFlow = async () => {
     setLoading(true);
     try {
-      const [kJson, fJson] = await Promise.allSettled([
+      const [kJson, fJson, ddeJson] = await Promise.allSettled([
         fetchWithRetry(`/api/kline?secid=${secid}&klt=${period}&lmt=150`),
         fetchWithRetry(`/api/flow?secid=${secid}`),
+        fetchWithRetry(`/api/dde?code=${cleanCode}&days=150`),
       ]);
+
+      let loadedHistory = [];
+      if (ddeJson.status === 'fulfilled' && ddeJson.value?.success) {
+        setDdeSummary(ddeJson.value.summary || null);
+        loadedHistory = ddeJson.value.history || [];
+        setDdeHistory(loadedHistory);
+      }
 
       if (kJson.status === 'fulfilled') {
         const parsed = parseKlines(kJson.value);
-        const klines = parsed.data || [];
+        const rawKlines = parsed.data || [];
+
+        // 合并 DDE 历史指标到 K 线
+        const ddeMap = new Map();
+        loadedHistory.forEach(item => {
+          if (item.date) ddeMap.set(item.date, item);
+        });
+
+        const klines = rawKlines.map(k => {
+          const dde = ddeMap.get(k.date);
+          return {
+            ...k,
+            ddx: dde ? dde.ddx : 0,
+            ddy: dde ? dde.ddy : 0,
+            ddz: dde ? dde.ddz : 0,
+            superLargeNet: dde ? dde.superLargeNet : 0,
+            largeNet: dde ? dde.largeNet : 0,
+            mediumNet: dde ? dde.mediumNet : 0,
+            smallNet: dde ? dde.smallNet : 0,
+            mainRatio: dde ? dde.mainRatio : 0,
+            continuousRedDays: dde ? dde.continuousRedDays : 0,
+            controlRating: dde ? (dde.controlRating || dde.rating) : '中性',
+          };
+        });
+
         setKlineData(klines);
         if (klines.length > 0) {
           const sigs = runAllStrategies(klines);
@@ -101,16 +136,36 @@ export function StockDetail({ setLastUpdated }) {
     return () => clearInterval(timer);
   }, [code, period]);
 
-  // 将实时盘面报价同步至今日最新的 K 线柱
+  // 将 DDE 指标合并并同步实时盘面报价至今日最新的 K 线柱
   const displayKlineData = useMemo(() => {
     if (!klineData || klineData.length === 0) return [];
-    if (!stockQuote || !stockQuote.price) return klineData;
 
-    const list = [...klineData];
+    const ddeMap = new Map();
+    (ddeHistory || []).forEach(item => {
+      if (item.date) ddeMap.set(item.date, item);
+    });
+
+    const list = klineData.map(k => {
+      const dde = ddeMap.get(k.date);
+      return {
+        ...k,
+        ddx: k.ddx || (dde ? dde.ddx : 0),
+        ddy: k.ddy || (dde ? dde.ddy : 0),
+        ddz: k.ddz || (dde ? dde.ddz : 0),
+        superLargeNet: k.superLargeNet || (dde ? dde.superLargeNet : 0),
+        largeNet: k.largeNet || (dde ? dde.largeNet : 0),
+        mediumNet: k.mediumNet || (dde ? dde.mediumNet : 0),
+        smallNet: k.smallNet || (dde ? dde.smallNet : 0),
+        mainRatio: k.mainRatio || (dde ? dde.mainRatio : 0),
+        continuousRedDays: k.continuousRedDays || (dde ? dde.continuousRedDays : 0),
+        controlRating: k.controlRating || (dde ? (dde.controlRating || dde.rating) : '中性'),
+      };
+    });
+
     const lastBar = list[list.length - 1];
     const todayStr = new Date().toISOString().split('T')[0];
 
-    if (lastBar && (lastBar.date === todayStr || lastBar.date.startsWith(todayStr))) {
+    if (stockQuote && stockQuote.price && lastBar && (lastBar.date === todayStr || lastBar.date.startsWith(todayStr))) {
       const openPrice = stockQuote.open || lastBar.open;
       const latestPrice = stockQuote.price;
 
@@ -123,7 +178,7 @@ export function StockDetail({ setLastUpdated }) {
       };
     }
     return list;
-  }, [klineData, stockQuote]);
+  }, [klineData, ddeHistory, stockQuote]);
 
   const handleToggleWatchlist = () => {
     if (isWatchlisted) {
@@ -178,6 +233,9 @@ export function StockDetail({ setLastUpdated }) {
 
         <KLineChart data={displayKlineData} period={period} signals={signals} height={600} />
       </div>
+
+      {/* DDE 大单净量与主力资金看板 */}
+      <DdeDashboardPanel summary={ddeSummary} latestItem={displayKlineData[displayKlineData.length - 1] || {}} />
 
       {/* Tab 三视图切换 */}
       <div className="space-y-4">

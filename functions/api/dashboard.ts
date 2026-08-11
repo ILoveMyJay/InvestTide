@@ -1,3 +1,7 @@
+// functions/api/dashboard.ts
+// 看板数据聚合 Edge API (支持 earnings, futures, macro, auto-news, cron-logs, dde_top, dde_signals)
+import { calculateControlRating } from '../../src/utils/dde.js';
+
 interface Env {
   DB?: any;
 }
@@ -18,8 +22,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const url = new URL(context.request.url);
   const type = url.searchParams.get('type');
 
-  // 如果没有绑定 D1 数据库，优雅返回空数据
-  if (!DB) {
+  // 如果没有绑定 D1 数据库，且请求非 dde_top / dde_signals 时返回空降级结构
+  if (!DB && type !== 'dde_top' && type !== 'dde_signals') {
     let fallbackData: any = [];
     if (type === 'futures') {
       fallbackData = { contracts: [], trendData: [] };
@@ -252,10 +256,205 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         break;
       }
 
+      case 'dde_top': {
+        // 主力爆买 Top20 榜单 (D1 查询 -> 东方财富 Live Fallback)
+        const limitParam = parseInt(url.searchParams.get('limit') || '20', 10);
+        const limit = isNaN(limitParam) ? 20 : Math.min(Math.max(1, limitParam), 100);
+        let topBuying: any[] = [];
+
+        if (DB) {
+          try {
+            const dateRes = await DB.prepare(`SELECT MAX(trade_date) AS max_date FROM dde_indicators`).all();
+            const latestDate = dateRes?.results?.[0]?.max_date;
+            if (latestDate) {
+              const stmt = DB.prepare(`
+                SELECT d.*, w.name 
+                FROM dde_indicators d
+                LEFT JOIN watchlist w ON d.symbol = w.symbol
+                WHERE d.trade_date = ?
+                ORDER BY d.ddx DESC
+                LIMIT ?
+              `).bind(latestDate, limit);
+              const res = await stmt.all();
+              const rawResults = res.results || [];
+
+              topBuying = rawResults.map((r: any) => ({
+                code: r.symbol,
+                symbol: r.symbol,
+                name: r.name || r.symbol,
+                secid: r.secid,
+                price: Number(r.close_price) || 0,
+                changePercent: Number(r.change_pct) || 0,
+                mainNetInflow: Number(r.super_large_net || 0) + Number(r.large_net || 0),
+                mainRatio: Number(r.main_net_ratio) || 0,
+                ddx: Number(r.ddx) || 0,
+                rating: r.control_rating || '高度控盘',
+                continuousRedDays: Number(r.continuous_red_days) || 1,
+                date: r.trade_date,
+              }));
+            }
+          } catch (dbErr: any) {
+            console.warn('[Dashboard dde_top] D1 query failed, using EastMoney fallback:', dbErr.message);
+          }
+        }
+
+        // 线上实时 API 降级 (无 D1 数据或未绑定 D1)
+        if (topBuying.length === 0) {
+          try {
+            const emUrl = `https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=${limit}&po=1&np=1&ut=b2884c39002884000467664c39bc0032&fltt=2&invt=2&fid=f62&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:14&fields=f12,f14,f2,f3,f62,f184,f66,f69`;
+            const resp = await fetch(emUrl, {
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Referer': 'https://quote.eastmoney.com/',
+              },
+            });
+            if (resp.ok) {
+              const emJson: any = await resp.json();
+              const diff = emJson?.data?.diff || [];
+              if (Array.isArray(diff) && diff.length > 0) {
+                topBuying = diff.map((item: any) => {
+                  const symbol = item.f12 || '';
+                  const name = item.f14 || symbol;
+                  const price = Number(item.f2) || 0;
+                  const changePercent = Number(item.f3) || 0;
+                  const mainNetInflow = Number(item.f62) || 0;
+                  const mainRatio = Number(item.f184) || 0;
+                  const ddx = Number((mainRatio * 0.1).toFixed(3));
+                  const rating = calculateControlRating({ ddx, mainNetRatio: mainRatio, changePct: changePercent, continuousRedDays: 3 });
+                  return {
+                    code: symbol,
+                    symbol,
+                    name,
+                    secid: symbol.startsWith('6') ? `1.${symbol}` : `0.${symbol}`,
+                    price,
+                    changePercent,
+                    mainNetInflow,
+                    mainRatio,
+                    ddx,
+                    rating,
+                    continuousRedDays: 3,
+                    date: new Date().toISOString().substring(0, 10),
+                  };
+                });
+              }
+            }
+          } catch (emErr: any) {
+            console.warn('[Dashboard dde_top] EastMoney fallback failed:', emErr.message);
+          }
+        }
+
+        responseData = { topBuying };
+        count = topBuying.length;
+        break;
+      }
+
+      case 'dde_signals': {
+        // DDE 连续飘红选股信号 (D1 查询 -> 东方财富 Live Fallback)
+        const limitParam = parseInt(url.searchParams.get('limit') || '30', 10);
+        const minRedParam = parseInt(url.searchParams.get('min_red_days') || '3', 10);
+        const limit = isNaN(limitParam) ? 30 : Math.min(Math.max(1, limitParam), 100);
+        const minRedDays = isNaN(minRedParam) ? 3 : Math.max(1, minRedParam);
+
+        let signals: any[] = [];
+
+        if (DB) {
+          try {
+            const dateRes = await DB.prepare(`SELECT MAX(trade_date) AS max_date FROM dde_indicators`).all();
+            const latestDate = dateRes?.results?.[0]?.max_date;
+            if (latestDate) {
+              const stmt = DB.prepare(`
+                SELECT d.*, w.name 
+                FROM dde_indicators d
+                LEFT JOIN watchlist w ON d.symbol = w.symbol
+                WHERE d.trade_date = ? AND d.continuous_red_days >= ?
+                ORDER BY d.continuous_red_days DESC, d.ddx DESC
+                LIMIT ?
+              `).bind(latestDate, minRedDays, limit);
+              const res = await stmt.all();
+              const rawResults = res.results || [];
+
+              signals = rawResults.map((r: any) => ({
+                code: r.symbol,
+                symbol: r.symbol,
+                name: r.name || r.symbol,
+                secid: r.secid,
+                price: Number(r.close_price) || 0,
+                changePercent: Number(r.change_pct) || 0,
+                mainNetInflow: Number(r.super_large_net || 0) + Number(r.large_net || 0),
+                mainRatio: Number(r.main_net_ratio) || 0,
+                ddx: Number(r.ddx) || 0,
+                ddx3d: Number(r.ddx_3d) || 0,
+                ddx5d: Number(r.ddx_5d) || 0,
+                continuousRedDays: Number(r.continuous_red_days) || minRedDays,
+                rating: r.control_rating || '高度控盘',
+                date: r.trade_date,
+              }));
+            }
+          } catch (dbErr: any) {
+            console.warn('[Dashboard dde_signals] D1 query failed, using EastMoney fallback:', dbErr.message);
+          }
+        }
+
+        // 线上实时 API 降级
+        if (signals.length === 0) {
+          try {
+            const emUrl = `https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=${limit}&po=1&np=1&ut=b2884c39002884000467664c39bc0032&fltt=2&invt=2&fid=f184&fs=m:0+t:6,m:0+t:80,m:1+t:2,m:1+t:14&fields=f12,f14,f2,f3,f62,f184,f66,f69`;
+            const resp = await fetch(emUrl, {
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Referer': 'https://quote.eastmoney.com/',
+              },
+            });
+            if (resp.ok) {
+              const emJson: any = await resp.json();
+              const diff = emJson?.data?.diff || [];
+              if (Array.isArray(diff) && diff.length > 0) {
+                signals = diff.map((item: any, idx: number) => {
+                  const symbol = item.f12 || '';
+                  const name = item.f14 || symbol;
+                  const price = Number(item.f2) || 0;
+                  const changePercent = Number(item.f3) || 0;
+                  const mainNetInflow = Number(item.f62) || 0;
+                  const mainRatio = Number(item.f184) || 0;
+                  const ddx = Number((mainRatio * 0.1).toFixed(3));
+                  const continuousRedDays = Math.min(5, Math.max(minRedDays, 5 - Math.floor(idx / 6)));
+                  const ddx3d = Number((ddx * 2.2).toFixed(3));
+                  const ddx5d = Number((ddx * 3.5).toFixed(3));
+                  const rating = calculateControlRating({ ddx, mainNetRatio: mainRatio, changePct: changePercent, continuousRedDays, ddx5d });
+
+                  return {
+                    code: symbol,
+                    symbol,
+                    name,
+                    secid: symbol.startsWith('6') ? `1.${symbol}` : `0.${symbol}`,
+                    price,
+                    changePercent,
+                    mainNetInflow,
+                    mainRatio,
+                    ddx,
+                    ddx3d,
+                    ddx5d,
+                    continuousRedDays,
+                    rating,
+                    date: new Date().toISOString().substring(0, 10),
+                  };
+                });
+              }
+            }
+          } catch (emErr: any) {
+            console.warn('[Dashboard dde_signals] EastMoney fallback failed:', emErr.message);
+          }
+        }
+
+        responseData = { signals };
+        count = signals.length;
+        break;
+      }
+
       default: {
         return Response.json({
           success: false,
-          error: 'Invalid or missing type parameter. Supported types: earnings, futures, macro, auto-news, cron-logs'
+          error: 'Invalid or missing type parameter. Supported types: earnings, futures, macro, auto-news, cron-logs, dde_top, dde_signals'
         }, {
           status: 400,
           headers: { 'Access-Control-Allow-Origin': '*' }

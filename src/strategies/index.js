@@ -3,9 +3,13 @@ import { detectTD9Signals } from './td9';
 import { detectBollKdjSignals } from './bollKdj';
 import { detectDualMASignals } from './dualMa';
 import { detectGoldenPitSignals } from './goldenPit';
+import { detectDdeRedSignals } from './ddeRed';
+
+export { detectMACDSignals, detectTD9Signals, detectBollKdjSignals, detectDualMASignals, detectGoldenPitSignals, detectDdeRedSignals };
 
 export const STRATEGIES_META = [
   { id: 'ALL', name: '全部策略', desc: '综合包含所有精选信号规则' },
+  { id: 'DDE_RED', name: 'DDE 连续飘红', desc: '主力大单连续 3~5 日净买入飘红 (DDX>0) 且主力高度控盘' },
   { id: 'TD9', name: '神奇九转 (TD9)', desc: 'Tom DeMark 经典趋势耗尽拐点判断' },
   { id: 'GOLDEN_PIT', name: '黄金坑洗盘', desc: '地量洗盘后倍量阳线填坑反弹' },
   { id: 'MACD', name: 'MACD 交叉', desc: '经典双均线差值金叉死叉' },
@@ -21,6 +25,7 @@ export function runAllStrategies(klineData) {
   const bollKdjSignals = detectBollKdjSignals(klineData);
   const dualMaSignals = detectDualMASignals(klineData);
   const pitSignals = detectGoldenPitSignals(klineData);
+  const ddeRedSignals = detectDdeRedSignals(klineData);
 
   const all = [
     ...macdSignals,
@@ -28,6 +33,7 @@ export function runAllStrategies(klineData) {
     ...bollKdjSignals,
     ...dualMaSignals,
     ...pitSignals,
+    ...ddeRedSignals,
   ];
 
   // 按时间升序排序，方便进行【买入➔卖出】及【卖出➔买入】的同策略闭环生命周期配对

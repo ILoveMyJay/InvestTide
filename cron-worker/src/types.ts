@@ -49,6 +49,55 @@ export interface MacroIndicator {
   period: string;
 }
 
+/** 每日资金流向明细记录 */
+export interface FundFlowRecord {
+  symbol: string;
+  secid: string;
+  trade_date: string;
+  super_large_inflow: number;
+  super_large_outflow: number;
+  super_large_amount: number;
+  large_inflow: number;
+  large_outflow: number;
+  large_amount: number;
+  medium_inflow: number;
+  medium_outflow: number;
+  medium_amount: number;
+  small_inflow: number;
+  small_outflow: number;
+  small_amount: number;
+  main_inflow: number;
+  retail_inflow: number;
+  total_turnover: number;
+  main_net_ratio: number;
+  close_price: number;
+  change_pct: number;
+}
+
+/** DDE 控盘与指标记录 */
+export interface DdeRecord {
+  symbol: string;
+  secid: string;
+  trade_date: string;
+  ddx: number;
+  ddy: number;
+  ddz: number;
+  main_net_ratio: number;
+  super_large_net: number;
+  large_net: number;
+  medium_net: number;
+  small_net: number;
+  ddx_3d: number;
+  ddx_5d: number;
+  ddx_10d: number;
+  red_days_10d: number;
+  continuous_red_days: number;
+  control_rating: string;
+  close_price: number;
+  change_pct: number;
+  float_shares: number;
+}
+
 /** Worker 环境绑定 */
 export interface Env {
   DB: D1Database;

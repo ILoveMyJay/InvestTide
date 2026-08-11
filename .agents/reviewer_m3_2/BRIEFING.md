@@ -1,60 +1,49 @@
-# BRIEFING — 2026-08-07T05:25:00Z
+# BRIEFING — 2026-08-11T14:22:20Z
 
 ## Mission
-Review code quality, fallback handling, and build output for Milestone R3.
+Review Milestone 3 Leaderboard & Signals changes in StockScope.
 
 ## 🔒 My Identity
-- Archetype: reviewer / critic
-- Roles: teamwork_preview_reviewer
-- Working directory: e:\aicode\qoder\finance\.agents\reviewer_m3_2
-- Original parent: 5af1a463-8eb3-49d6-84da-98c3dc563c11
-- Milestone: R3
+- Archetype: m3_reviewer_2
+- Roles: reviewer, critic
+- Working directory: e:/aicode/qoder/finance/.agents/reviewer_m3_2
+- Original parent: 3cbbd0ed-4621-479e-a7c2-a92b8324a2ed
+- Milestone: M3 (Leaderboard & Signals)
 - Instance: 1 of 1
 
 ## 🔒 Key Constraints
-- Review-only — do NOT modify implementation code.
-- Report build failures or code defects as findings; do NOT fix them yourself.
+- Review-only — do NOT modify implementation code
+- Check for integrity violations (hardcoded tests, facade implementations, shortcuts)
+- Verify code against requirements and run npm run build
 
 ## Current Parent
-- Conversation ID: 5af1a463-8eb3-49d6-84da-98c3dc563c11
-- Updated: 2026-08-07T05:25:00Z
+- Conversation ID: 3cbbd0ed-4621-479e-a7c2-a92b8324a2ed
+- Updated: 2026-08-11T14:22:20Z
 
 ## Review Scope
-- **Files to review**:
-  - `src/components/events/FedWatchProbabilityPanel.jsx`
-  - `src/components/events/PceTrackerPanel.jsx`
-  - `src/components/events/ImpactRadarChart.jsx`
-  - `src/components/events/SectorTransmissionMatrix.jsx`
-- **Context inputs**:
-  - `e:\aicode\qoder\finance\.agents\ORIGINAL_REQUEST.md`
-  - `e:\aicode\qoder\finance\.agents\orchestrator\PROJECT.md`
-  - `e:\aicode\qoder\finance\.agents\sub_orch_m3\SCOPE.md`
-  - `e:\aicode\qoder\finance\.agents\worker_m3_1\handoff.md`
+- **Files reviewed**:
+  - `src/components/dashboard/MainFundLeaderboard.jsx`
+  - `src/pages/Events.jsx`
+  - `src/strategies/ddeRed.js`
+  - `src/strategies/index.js`
+  - `src/pages/Signals.jsx`
+  - `src/components/signals/SignalCard.jsx`
+  - `src/components/signals/StrategyInfo.jsx`
+- **Interface contracts**: PROJECT.md, ORIGINAL_REQUEST.md
+- **Review criteria**: correctness, integrity, completeness, clean build, edge cases
 
 ## Review Checklist
-- **Items reviewed**:
-  - `FedWatchProbabilityPanel.jsx` — static defaultData removed, empty state guard added, dynamic props rendered.
-  - `PceTrackerPanel.jsx` — static defaultPce removed, dynamiclatest.corePceYoY used, empty state guard added.
-  - `ImpactRadarChart.jsx` — static defaultScores removed, derived maxItem/bondsItem/emergingItem dynamic, empty state guard added.
-  - `SectorTransmissionMatrix.jsx` — static defaultBenefited removed, dynamic sector mapping, empty state guard added.
-  - `npm run build` — executed with exit code 0 (0 build errors).
+- **Items reviewed**: Top20 Leaderboard, Events integration, DDE continuous red scanner strategy, Signals integration, SignalCard badges, StrategyInfo cards, `npm run build` verification
 - **Verdict**: APPROVE
-- **Unverified claims**: None. All claims verified via file inspection and build execution.
+- **Unverified claims**: none
 
 ## Attack Surface
-- **Hypotheses tested**:
-  - Missing or empty props (null/undefined/empty array) -> handled gracefully by early return guards without crash.
-  - Presence of leftover hardcoded mock numbers -> verified clean.
-  - Vite build errors -> verified 0 errors (exit code 0).
-- **Vulnerabilities found**: None.
-- **Untested angles**: None.
+- **Hypotheses tested**: Checked for facade implementations, missing columns, broken search/sort/auto-refresh, missing SELL signals, broken build
+- **Vulnerabilities found**: None
+- **Untested angles**: None
 
 ## Key Decisions Made
-- Confirmed complete removal of hardcoded fallback mock data structures across target JSX components.
-- Verified Vite build execution.
-- Issued verdict: APPROVE.
+- Confirmed full compliance with M3 requirements and issued APPROVE verdict.
 
 ## Artifact Index
-- `.agents/reviewer_m3_2/DISPATCH.md` — Dispatch log
-- `.agents/reviewer_m3_2/BRIEFING.md` — Briefing document
-- `.agents/reviewer_m3_2/handoff.md` — Review handoff report
+- handoff.md — final review report and verdict

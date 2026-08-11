@@ -1,6 +1,32 @@
 import React, { useEffect, useRef } from 'react';
-import { init, dispose } from 'klinecharts';
+import { init, dispose, registerIndicator } from 'klinecharts';
 import { getCompletedTD9Sequence } from '../../strategies/td9';
+
+// 注册 DDX 大单净量自定义指标 (红涨 #e53e3e / 绿跌 #38a169)
+registerIndicator({
+  name: 'DDX',
+  shortName: 'DDX',
+  calcParams: [],
+  figures: [
+    {
+      key: 'ddx',
+      title: 'DDX: ',
+      type: 'bar',
+      baseValue: 0,
+      styles: (data) => {
+        const val = data.current?.indicatorData?.ddx ?? data.current?.kLineData?.ddx ?? 0;
+        return {
+          color: val >= 0 ? '#e53e3e' : '#38a169',
+        };
+      },
+    },
+  ],
+  calc: (kLineDataList) => {
+    return kLineDataList.map((kLineData) => ({
+      ddx: Number(kLineData.ddx || 0),
+    }));
+  },
+});
 
 export function KLineChart({ data = [], period = '101', signals = [], height = 600 }) {
   const chartRef = useRef(null);
@@ -65,9 +91,11 @@ export function KLineChart({ data = [], period = '101', signals = [], height = 6
         // 添加主图 MA 均线
         chart.createIndicator('MA', true, { id: 'candle_pane' });
         // 添加副图 成交量 VOL
-        chart.createIndicator('VOL', false, { height: 110 });
+        chart.createIndicator('VOL', false, { height: 90 });
+        // 添加副图 DDX 大单净量 (自动与 K 线时间轴对齐)
+        chart.createIndicator('DDX', false, { height: 100 });
         // 添加副图 MACD
-        chart.createIndicator('MACD', false, { height: 130 });
+        chart.createIndicator('MACD', false, { height: 110 });
       }
     } catch (err) {
       console.warn('Failed to init KLineChart:', err);
@@ -98,6 +126,9 @@ export function KLineChart({ data = [], period = '101', signals = [], height = 6
         close: Number(item.close || 0),
         volume: Number(item.volume || 0),
         turnover: Number(item.amount || 0),
+        ddx: Number(item.ddx || 0),
+        ddy: Number(item.ddy || 0),
+        ddz: Number(item.ddz || 0),
       }));
 
       if (typeof chart.applyNewData === 'function') {

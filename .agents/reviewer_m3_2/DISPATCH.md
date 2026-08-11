@@ -1,22 +1,16 @@
-## 2026-08-07T05:23:09Z
-You are reviewer_m3_2 (role: teamwork_preview_reviewer).
-Your working directory is: e:\aicode\qoder\finance\.agents\reviewer_m3_2
+## 2026-08-11T06:20:41Z
+You are m3_reviewer_2 reviewing Milestone 3 Leaderboard & Signals changes in StockScope.
+Working directory: e:/aicode/qoder/finance/.agents/reviewer_m3_2/
 
-Objective:
-Review code quality, fallback handling, and build output for Milestone R3.
+Read state files:
+- e:/aicode/qoder/finance/ORIGINAL_REQUEST.md
+- e:/aicode/qoder/finance/.agents/orchestrator/PROJECT.md
+- e:/aicode/qoder/finance/.agents/worker_m3_1/handoff.md
 
-Inputs to read:
-- e:\aicode\qoder\finance\.agents\ORIGINAL_REQUEST.md
-- e:\aicode\qoder\finance\.agents\orchestrator\PROJECT.md
-- e:\aicode\qoder\finance\.agents\sub_orch_m3\SCOPE.md
-- e:\aicode\qoder\finance\.agents\worker_m3_1\handoff.md
-- Modified component files:
-  - `src/components/events/FedWatchProbabilityPanel.jsx`
-  - `src/components/events/PceTrackerPanel.jsx`
-  - `src/components/events/ImpactRadarChart.jsx`
-  - `src/components/events/SectorTransmissionMatrix.jsx`
+Review tasks:
+1. Review `src/components/dashboard/MainFundLeaderboard.jsx` and `src/pages/Events.jsx` to verify Top20 leaderboard fetching `/api/dashboard?type=dde_top`, 9 columns, search filter, sorting, auto-refresh, and `/stock/:code` navigation.
+2. Review `src/strategies/ddeRed.js`, `src/strategies/index.js`, `src/pages/Signals.jsx`, `SignalCard.jsx`, `StrategyInfo.jsx` to verify DDE continuous red scanner strategy, confidence scoring, 5d DDX, control rating badge, and strategy principles.
+3. Run `npm run build` to verify clean build output.
 
-Tasks:
-1. Conduct code review on JSX components for correctness, formatting, dynamic prop usage, and absence of hardcoded mock numbers.
-2. Run `npm run build` in `e:\aicode\qoder\finance` to verify 0 build errors.
-3. Write `e:\aicode\qoder\finance\.agents\reviewer_m3_2\handoff.md` with explicit verdict: APPROVE or REQUEST_CHANGES. Send message back to parent when done.
+Write your review report and explicit verdict (`APPROVE` or `REQUEST_CHANGES`) to `e:/aicode/qoder/finance/.agents/reviewer_m3_2/handoff.md`.
+Send message back to parent orchestrator with your verdict.

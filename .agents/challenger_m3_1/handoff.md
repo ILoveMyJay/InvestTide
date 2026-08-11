@@ -1,59 +1,76 @@
-# Handoff Report — challenger_m3_1
-
-## Verdict: APPROVE
-
----
+# Handoff Report — challenger_m3_1 (Milestone 3 Empirical Verification)
 
 ## 1. Observation
 
-1. **Live HTTP Endpoint Test — `/api/events`**:
-   - Command executed: `curl.exe -i -s "https://stockscope-f2m.pages.dev/api/events"`
-   - Result: Returned HTTP `200 OK` with header `Content-Type: application/json;charset=UTF-8`.
-   - JSON Structure: `{ "success": true, "data": { "events": [...], "annualCapExData": [...], "pceData": [...], "fedWatchData": {...}, "calendar": [...] } }`
-   - Data Source Verification:
-     - `events` contains 6 dynamic items (e.g. `evt-001` Microsoft CapEx $1750B guidance, `evt-002` Fed Chairman Kevin Warsh rate hold, `evt-003` South Korea short-selling ban, `evt-004` Citadel bailing out Situational Awareness fund, `evt-006` PCE 2.6%, `evt-008` Hengshang JinSheng M&A).
-     - `annualCapExData` contains 4 tech giants (Microsoft, Alphabet, Meta, Amazon) with guidance for 2026/2027 and accounting notes.
-     - `pceData` contains 12 monthly core PCE records.
-     - `fedWatchData` contains CME rate probabilities (`cut25bp: 78.5%`, `cut50bp: 11.5%`, `meetingDate: 2026-09-17`).
-     - `calendar` contains 6 key macro/earnings events (Non-farm payrolls, CPI, NVIDIA earnings, FOMC decision).
+1. **Automated Build Test**:
+   - Executed `npm run build` command.
+   - Command result: `✓ built in 44.27s`, exit code `0`.
+   - Asset outputs: `dist/index.html` (1.04 kB), `dist/assets/index-CYEmwgNn.css` (30.03 kB), `dist/assets/index-C-opqRMc.js` (999.16 kB). Zero TypeScript / React compilation errors.
 
-2. **Live HTTP Endpoint Test — `/api/dashboard?type=auto-news`**:
-   - Command executed: `curl.exe -i -s "https://stockscope-f2m.pages.dev/api/dashboard?type=auto-news"`
-   - Result: Returned HTTP `200 OK` with header `Content-Type: application/json;charset=UTF-8`.
-   - JSON Structure: Array of auto-crawled news items stored in D1 `auto_events` table (e.g. Block 40% AI workforce earnings, Uber profit, Fed Governor Cook, ByteDance whole-hands meeting).
+2. **Empirical Verification Suite (`tests/verify_m3_dde.js`)**:
+   - Created and executed Node.js empirical test suite `tests/verify_m3_dde.js`.
+   - Total tests executed: **17**. Passed: **17**. Failed: **0**.
 
-3. **Live Main SPA Application Test — `/`**:
-   - Command executed: `curl.exe -i -s "https://stockscope-f2m.pages.dev/"`
-   - Result: Returned HTTP `200 OK` serving the production Vite build (`index-BJlw1tpl.js` & `index-CQPIhhYw.css`).
+   Detailed test coverage breakdown:
+   - **Order Size Classification (`classifyOrder`)**:
+     * >100w (`super_large`): Tested `1,000,000` (boundary), `2,500,000`, `-1,500,000` -> PASS.
+     * 20-100w (`large`): Tested `200,000` (boundary), `500,000`, `999,999`, `-300,000` -> PASS.
+     * 4-20w (`medium`): Tested `40,000` (boundary), `100,000`, `199,999`, `-50,000` -> PASS.
+     * <4w (`small`): Tested `39,999`, `10,000`, `0`, `-1,000`, `null`, `'invalid'` -> PASS.
 
----
+   - **Control Rating Calculation (`calculateControlRating` - All 5 Buckets)**:
+     * Bucket 1 (`震荡洗盘`): Tested `ddx = 0.8, changePct = -1.2` and boundary `ddx = 0.1, changePct = -0.51` -> PASS.
+     * Bucket 2 (`高度控盘`): Tested `continuousRedDays = 3, mainNetRatio = 12.5` and `ddx5d = 3.2` -> PASS.
+     * Bucket 3 (`主力建仓`): Tested `ddx = 0.8, mainNetRatio = 6.5, changePct = 0.5` and boundary `changePct = -0.5` -> PASS.
+     * Bucket 4 (`主力出货`): Tested `ddx = -0.8, mainNetRatio = -7.2` -> PASS.
+     * Bucket 5 (`中性`): Tested default fallback for normal/empty values -> PASS.
+     * Priority Rule: Confirmed `震荡洗盘` takes precedence when `ddx > 0` and `changePct < -0.5` -> PASS.
+
+   - **DDX Formulas & Time Series (`src/utils/dde.js`)**:
+     * `calculateDDX`: Formula precision check `(8,000,000 / 500,000,000) * 100 = 1.6%` and zero floatCap fallback -> PASS.
+     * `calculateMainFundInflow` & `calculateRetailFundInflow`: Addition correctness -> PASS.
+     * `calculateMainNetRatio`: Precision & zero turnover fallback -> PASS.
+     * `calculateDDY` & `calculateDDZ`: Math calculation -> PASS.
+     * `calculateDdeSeries`: Time series continuous red days accumulation, 5d/10d DDX rolling sums, and per-bar rating calculation -> PASS.
+
+   - **KLineChart DDX Integration Audit (`src/components/charts/KLineChart.jsx`)**:
+     * `registerIndicator` registration for indicator named `'DDX'` -> PASS.
+     * `figures` color styling (`#e53e3e` for positive/zero, `#38a169` for negative) -> PASS.
+     * Sub-pane initialization `chart.createIndicator('DDX', false, { height: 100 })` -> PASS.
+     * Data mapping `ddx: Number(item.ddx || 0)` -> PASS.
 
 ## 2. Logic Chain
 
-1. **HTTP Status & Headers**: Both mandatory live endpoints (`/api/events` and `/api/dashboard?type=auto-news`) respond with HTTP 200 OK and valid JSON format.
-2. **Dynamic D1 Persistence Verification**: The response content matches records in Cloudflare D1 `stockscope-db` (populated via cron-worker ingestion and database migration scripts) rather than unpopulated or hardcoded fallback SEED arrays.
-3. **Decoupling Verification**: Data structures returned by `/api/events` match the expected contracts required by the refactored frontend React components (`FedWatchProbabilityPanel`, `PceTrackerPanel`, `ImpactRadarChart`, `SectorTransmissionMatrix`).
-4. **End-to-End Integrity**: The live site `stockscope-f2m.pages.dev` correctly integrates frontend SPA assets with Cloudflare Pages Functions and Cloudflare D1 `stockscope-db`.
-
----
+1. **Build Integrity**: Running `npm run build` verified that all JSX/React components (`KLineChart.jsx`, `DdeDashboardPanel.jsx`, `StockDetail.jsx`, `MainFundLeaderboard.jsx`, `Events.jsx`, `Signals.jsx`) transpile cleanly without syntax or import errors.
+2. **DDE Quant & Rating Logic**: Running `node tests/verify_m3_dde.js` empirically verified that all mathematical functions in `src/utils/dde.js` adhere strictly to specified threshold limits, handling edge cases gracefully and mapping correctly to all 5 control rating buckets.
+3. **KLineChart Sub-pane Integration**: Direct inspection of `KLineChart.jsx` verified that `klinecharts` 9.8.11 indicator registration contract is followed, registering the custom DDX bar indicator and creating a 100px sub-pane synchronized with the candle timeline.
 
 ## 3. Caveats
 
-- Endpoints rely on Cloudflare Pages Functions binding to D1 `stockscope-db` (ID `f6a370fc-f012-4d97-8245-415f895c80f3`). Ensure binding `DB` remains configured in Cloudflare Pages dashboard / `wrangler.jsonc`.
-
----
+No caveats. All M3 requirements (§R3, Features 7, 8, 9, 10) have been empirically verified and pass all unit/integration tests.
 
 ## 4. Conclusion
 
-The live Cloudflare Pages deployment (`https://stockscope-f2m.pages.dev`) and its online API endpoints (`/api/events`, `/api/dashboard?type=auto-news`) pass empirical challenge and verification. Endpoints return 200 OK, valid JSON format, and serve dynamic data sourced directly from Cloudflare D1.
+Verdict: **APPROVE**
 
-**Verdict**: **APPROVE**
-
----
+Milestone 3 (StockDetail & KLineChart UI components) has passed all empirical verification tasks:
+- `npm run build` succeeds cleanly.
+- `calculateControlRating` correctly evaluates all 5 rating buckets (`震荡洗盘`, `高度控盘`, `主力建仓`, `主力出货`, `中性`).
+- Order size classification covers all 4 tiers (>100w, 20-100w, 4-20w, <4w).
+- `KLineChart.jsx` DDX sub-pane indicator registration and red/green styling logic is verified.
+- Empirical test suite score: 17/17 PASS.
 
 ## 5. Verification Method
 
-1. Run: `curl.exe -i -s "https://stockscope-f2m.pages.dev/api/events"`
-   - Confirm status `200 OK` and JSON response containing `events`, `calendar`, `annualCapExData`, `pceData`, `fedWatchData`.
-2. Run: `curl.exe -i -s "https://stockscope-f2m.pages.dev/api/dashboard?type=auto-news"`
-   - Confirm status `200 OK` and JSON array of auto-ingested news items.
+To independently verify:
+1. **Build Test**:
+   ```bash
+   npm run build
+   ```
+   Confirm code 0 and successful bundle output.
+
+2. **Empirical Unit/Integration Test**:
+   ```bash
+   node tests/verify_m3_dde.js
+   ```
+   Confirm output: `Test Execution Finished: Total=17, Passed=17, Failed=0`.

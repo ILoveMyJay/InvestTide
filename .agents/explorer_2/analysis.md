@@ -1,204 +1,200 @@
-# Cloudflare Pages Functions & API Endpoints Investigation for Requirement R2
+# Cloudflare D1 数据库、DDE 大单净量与主力资金系统技术调研报告
 
-## Overview & Scope
-This document presents the detailed findings from investigating Cloudflare Pages Functions and API endpoints (`functions/api/events.ts`, `functions/api/dashboard.ts`, and related API routes/schema) for **Requirement R2**:
-> 重构 `functions/api/events.ts` 与 `functions/api/dashboard.ts`，解除对静态 `SEED_EVENTS` / `SEED_CALENDAR` 等数组的硬依赖。当 D1 数据库存在记录时，优先全量返回 D1 中的动态数据。
-
----
-
-## 1. Schema & Table Structure Verification (`schema.sql`)
-
-The D1 database contains the following relevant tables for R2 and dashboard API endpoints:
-
-### 1.1 `events` (Major Events Table)
-- `id` (TEXT PRIMARY KEY) - e.g. `'evt-013'` or generated ID
-- `title` (TEXT NOT NULL)
-- `time` (TEXT NOT NULL) - e.g. `'2026-08-06 20:00'`
-- `date` (TEXT NOT NULL) - e.g. `'2026-08-06'`
-- `category` (TEXT NOT NULL) - `'capex' | 'fomc' | 'policy' | 'liquidity' | 'ma'`
-- `impact` (TEXT NOT NULL) - `'positive' | 'negative' | 'neutral'`
-- `score` (INTEGER NOT NULL) - 1..5
-- `summary` (TEXT NOT NULL)
-- `transmission_logic` (TEXT NOT NULL)
-- `related_stocks` (TEXT DEFAULT '[]') - JSON array of stock tickers
-- `source` (TEXT)
-- `source_level` (TEXT) - `'L1' | 'L2'`
-- `source_url` (TEXT)
-- `link_verified` (INTEGER DEFAULT 0) - `0` or `1`
-- `benefited_sectors` (TEXT DEFAULT '[]') - JSON array of sector names
-- `created_at` (TEXT DEFAULT (datetime('now')))
-- `updated_at` (TEXT DEFAULT (datetime('now')))
-
-### 1.2 `calendar_events` (Financial Calendar Table)
-- `id` (TEXT PRIMARY KEY) - e.g. `'cal-7'`
-- `date` (TEXT NOT NULL) - e.g. `'2026-08-10'`
-- `time` (TEXT NOT NULL) - e.g. `'20:30'` or `'全天'`
-- `event` (TEXT NOT NULL)
-- `country` (TEXT NOT NULL) - e.g. `'美国'`, `'A股'`, `'美股'`
-- `importance` (TEXT DEFAULT 'high')
-- `forecast` (TEXT)
-- `previous` (TEXT)
-- `created_at` (TEXT DEFAULT (datetime('now')))
-
-### 1.3 `auto_events` (Auto-collected News Table written by Cron Worker)
-- `id` (TEXT PRIMARY KEY)
-- `title` (TEXT NOT NULL)
-- `content` (TEXT)
-- `source` (TEXT NOT NULL)
-- `source_url` (TEXT)
-- `published_at` (TEXT NOT NULL)
-- `category` (TEXT DEFAULT 'general')
-- `relevance_score` (INTEGER DEFAULT 0)
-- `keywords` (TEXT DEFAULT '[]')
-- `impact` (TEXT DEFAULT 'neutral')
-- `is_promoted` (INTEGER DEFAULT 0)
-- `created_at` (TEXT DEFAULT (datetime('now')))
-
-### 1.4 `earnings_tracker` (Tech Giants Earnings Table)
-- `id` (INTEGER PRIMARY KEY AUTOINCREMENT)
-- `symbol` (TEXT NOT NULL)
-- `company_name` (TEXT NOT NULL)
-- `report_date` (TEXT)
-- `fiscal_quarter` (TEXT)
-- `eps_estimate` (REAL), `eps_actual` (REAL)
-- `revenue_estimate` (REAL), `revenue_actual` (REAL)
-- `guidance` (TEXT), `status` (TEXT DEFAULT 'upcoming')
-
-### 1.5 `futures_positioning` (Citic Futures Position Table)
-- `trade_date`, `contract_code`, `member_name`, `long_volume`, `short_volume`, `net_position`, `long_change`, `short_change`
-
-### 1.6 `macro_indicators` (Macro Economic Snapshot Table)
-- `id`, `indicator_type`, `data_json`, `period`, `updated_at`
+## 摘要
+本报告针对 StockScope 智能终端的 Cloudflare D1 数据库配置、`fund_flow_daily` 与 `dde_indicators` 数据表设计、单笔订单分类规则与 DDE 指标（DDX、DDY、主力资金占比）计算逻辑，以及 Worker / API 持久化与定时计算调度架构进行了全面的代码库调研与技术方案设计。
 
 ---
 
-## 2. Detailed Findings: `functions/api/events.ts`
+## 1. Cloudflare D1 数据库配置现状调研
 
-### 2.1 Static Seed Arrays Identified
-1. **`SEED_EVENTS`** (`functions/api/events.ts:143-350`): Array of 12 static `EventItem` objects (evt-013, evt-012, evt-011, evt-010, evt-009, evt-007, evt-008, evt-001, evt-002, evt-003, evt-004, evt-006).
-2. **`SEED_CALENDAR`** (`functions/api/events.ts:352-358`): Array of 5 static `CalendarItem` objects (cal-7, cal-6, cal-3, cal-4, cal-5).
-3. Static Reference Constants: `annualCapExData` (lines 69-114), `pceData` (lines 117-130), `fedWatchData` (lines 133-139).
+### 1.1 配置文件与 Binding 绑定
+代码库中共有两个 Cloudflare 配置文件，均已正确配置了名为 `stockscope-db` 的 Cloudflare D1 数据库绑定：
 
-### 2.2 Flaws in Existing Implementation (`events.ts`)
-1. **Coupled Auto-Seeding Trigger (`lines 489-495`)**:
-   ```typescript
-   if ((!eventRows || eventRows.length === 0) && (!calendarRows || calendarRows.length === 0)) {
-     await seedEvents(DB);
-     await seedCalendar(DB);
-     ...
-   }
-   ```
-   - **Problem**: If `events` table has rows (e.g. populated by `cron-worker` Event Promoter or manual POST), but `calendar_events` table is empty, `seedCalendar(DB)` is **never executed**. The calendar response will be returned as an empty array `[]` instead of auto-seeding default calendar events.
-2. **Database Property Mapping**:
-   - `events` table stores snake_case columns (`transmission_logic`, `related_stocks`, `source_level`, `source_url`, `link_verified`, `benefited_sectors`).
-   - `rowToEvent` function correctly converts snake_case to camelCase:
-     - `transmissionLogic: row.transmission_logic`
-     - `relatedStocks: parseJsonField(row.related_stocks)`
-     - `sourceLevel: row.source_level`
-     - `sourceUrl: row.source_url`
-     - `linkVerified: Number(row.link_verified) === 1 ? 1 : 0`
-     - `benefitedSectors: parseJsonField(row.benefited_sectors)`
-3. **Requirement R2 Refactoring Goals for `events.ts`**:
-   - Decouple seed initialization so `events` and `calendar_events` check for empty state **independently**.
-   - Ensure dynamic data in D1 `events` (including high-relevance events written by `cron-worker`) is queried and returned in full.
-   - Retain fallback handling when `DB` binding is absent (local dev mode).
+1. **Pages Functions 配置文件 (`wrangler.jsonc`)**:
+   - 文件路径: `e:/aicode/qoder/finance/wrangler.jsonc`
+   - D1 Binding 名称: `"DB"`
+   - 数据库名称: `"stockscope-db"`
+   - 数据库 ID: `"f6a370fc-f012-4d97-8245-415f895c80f3"`
+   - 兼容日期: `"2026-07-21"`
 
-### 2.3 Precise SQL Queries for `events.ts`
+2. **Cron Worker 配置文件 (`cron-worker/wrangler.toml`)**:
+   - 文件路径: `e:/aicode/qoder/finance/cron-worker/wrangler.toml`
+   - D1 Binding 名称: `"DB"`
+   - 数据库名称: `"stockscope-db"`
+   - 数据库 ID: `"f6a370fc-f012-4d97-8245-415f895c80f3"`
+   - Cron 触发器器: `crons = ["*/30 * * * *"]` (每30分钟运行一次)
+
+### 1.2 现存 SQL Schema 与 Migration 机制
+- **当前 Schema 现状**: 根目录下的 `schema.sql` (137 行) 定义了 9 张基础表：
+  1. `users` (用户表)
+  2. `watchlist` (自选股表)
+  3. `user_settings` (偏好设置表)
+  4. `events` (重大事件表)
+  5. `calendar_events` (财经日历表)
+  6. `auto_events` (自动采集快讯事件表)
+  7. `macro_indicators` (宏观指标表)
+  8. `earnings_tracker` (财报追踪表)
+  9. `futures_positioning` (期货多空持仓表)
+  10. `cron_logs` (Cron 执行日志表)
+- **迁移机制缺失**: 项目目前未采用 Wrangler Migration 目录 (如 `migrations/0001_xxx.sql`)，数据库表通过 `wrangler d1 execute stockscope-db --file=./schema.sql` 增量或直接初始化。
+- **现状缺口**: `schema.sql` 中**尚不存在** `fund_flow_daily` 与 `dde_indicators` 两张表，需要新增 DDL 定义。
+
+### 1.3 代码中的 D1 调用方式
+- **Pages Functions 中的调用**: 见 `functions/api/events.ts`, `functions/api/dashboard.ts`, `functions/api/watchlist.ts` 等：
+  ```ts
+  const { DB } = context.env;
+  if (!DB) return Response.json({ success: false, message: 'D1 not bound' });
+  const stmt = DB.prepare('SELECT * FROM table WHERE ...');
+  const res = await stmt.all();
+  ```
+- **Cron Worker 中的调用**: 见 `cron-worker/src/index.ts`:
+  ```ts
+  const stmt = db.prepare('INSERT OR REPLACE INTO table (...) VALUES (...)');
+  await db.batch(batchArray);
+  ```
+
+---
+
+## 2. 表结构设计 (`fund_flow_daily` & `dde_indicators`)
+
+为满足历史资金流向持久化、DDX 飘红柱状图渲染及选股信号筛选需求，建议在 `schema.sql` 中新增以下 DDL 结构：
+
+### 2.1 每日资金流向表 (`fund_flow_daily`)
+记录个股每日分分层订单资金流入流出明细。
+
 ```sql
--- Query 1: Fetch all events ordered by date and time descending
-SELECT id, title, time, date, category, impact, score, summary, 
-       transmission_logic, related_stocks, source, source_level, source_url, 
-       link_verified, benefited_sectors, created_at, updated_at
-FROM events 
-ORDER BY date DESC, time DESC;
+-- 每日个股资金流向表
+CREATE TABLE IF NOT EXISTS fund_flow_daily (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  symbol TEXT NOT NULL,                -- 股票代码 (如 600519)
+  secid TEXT NOT NULL,                 -- 市场全称代码 (如 1.600519)
+  trade_date TEXT NOT NULL,            -- 交易日期 (YYYY-MM-DD)
+  super_large_amount REAL DEFAULT 0,   -- 超大单净额 (>100万元，单位：元)
+  large_amount REAL DEFAULT 0,         -- 大单净额 (20-100万元，单位：元)
+  medium_amount REAL DEFAULT 0,        -- 中单净额 (4-20万元，单位：元)
+  small_amount REAL DEFAULT 0,         -- 小单净额 (<4万元，单位：元)
+  main_inflow REAL DEFAULT 0,          -- 主力资金净流入 (= 超大单 + 大单，单位：元)
+  main_net_ratio REAL DEFAULT 0,       -- 主力资金净占比 (%，主力净流入 / 总成交额)
+  close_price REAL DEFAULT 0,          -- 当日收盘价
+  change_pct REAL DEFAULT 0,           -- 当日涨跌幅 (%)
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(symbol, trade_date)
+);
 
--- Query 2: Fetch calendar events ordered by date and time ascending
-SELECT id, date, time, event, country, importance, forecast, previous, created_at
-FROM calendar_events 
-ORDER BY date ASC, time ASC;
+CREATE INDEX IF NOT EXISTS idx_fund_flow_symbol_date ON fund_flow_daily(symbol, trade_date);
+```
+
+### 2.2 DDE 大单净量与控盘指标表 (`dde_indicators`)
+记录计算后的 DDE 量化指标（DDX、DDY、连红天数、主力控盘评级等）。
+
+```sql
+-- DDE 大单净量与主力指标表
+CREATE TABLE IF NOT EXISTS dde_indicators (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  symbol TEXT NOT NULL,                -- 股票代码 (如 600519)
+  secid TEXT NOT NULL,                 -- 市场全称代码 (如 1.600519)
+  trade_date TEXT NOT NULL,            -- 交易日期 (YYYY-MM-DD)
+  ddx REAL DEFAULT 0,                  -- DDE 大单净量 (主力净买入量 / 自由流通盘 %)
+  ddy REAL DEFAULT 0,                  -- 涨跌动因 ((卖笔数 - 买笔数) / 股本比率)
+  ddz REAL DEFAULT 0,                  -- 大单相对强度
+  main_net_ratio REAL DEFAULT 0,       -- 主力资金净占比 (%)
+  super_large_net REAL DEFAULT 0,      -- 超大单净额 (元)
+  large_net REAL DEFAULT 0,            -- 大单净额 (元)
+  ddx_3d REAL DEFAULT 0,               -- 3日累计 DDX
+  ddx_5d REAL DEFAULT 0,               -- 5日累计 DDX
+  ddx_10d REAL DEFAULT 0,              -- 10日累计 DDX
+  red_days_10d INTEGER DEFAULT 0,      -- 10日内 DDX 飘红天数
+  continuous_red_days INTEGER DEFAULT 0, -- 连续 DDX 飘红天数
+  control_rating TEXT DEFAULT '中性',   -- 主力控盘状态评级 ('高度控盘'/'主力爆买'/'中度控盘'/'主力洗盘'/'散户主导')
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(symbol, trade_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dde_symbol_date ON dde_indicators(symbol, trade_date);
+CREATE INDEX IF NOT EXISTS idx_dde_date_ddx ON dde_indicators(trade_date, ddx DESC);
 ```
 
 ---
 
-## 3. Detailed Findings: `functions/api/dashboard.ts`
+## 3. 订单分类规则与 DDE 指标计算逻辑
 
-### 3.1 Hardcoded / Mismatched Property Issues Identified
-Currently, `functions/api/dashboard.ts` executes simple raw SQL queries (`SELECT * FROM table`), returning database snake_case fields. However, frontend React components expect specific property names or aggregated structures:
+### 3.1 逐笔订单分层分类标准 (Order Classification)
+在证券市场（A股/港股/美股）中，按单笔成交金额划分订单等级：
 
-1. **`type=earnings` (`EarningsTracker.jsx`)**:
-   - SQL Query: `SELECT * FROM earnings_tracker WHERE status IN ('upcoming', 'reported') ORDER BY report_date ASC`
-   - **Mismatch**: D1 returns `company_name`, `report_date`, `eps_estimate`, `eps_actual`, `revenue_estimate`, `revenue_actual`.
-   - **Frontend Requirement**: `EarningsTracker.jsx` accesses `item.company`, `item.earningsDate` (or `item.report_date`), `item.epsEstimate`, `item.epsActual`, `item.revenueEstimate`, `item.revenueActual`.
-   - **Fix Requirement**: Map database rows to include camelCase property aliases:
-     ```typescript
-     company: row.company_name,
-     company_name: row.company_name,
-     earningsDate: row.report_date,
-     report_date: row.report_date,
-     epsEstimate: row.eps_estimate,
-     epsActual: row.eps_actual,
-     revenueEstimate: row.revenue_estimate,
-     revenueActual: row.revenue_actual,
-     ```
-
-2. **`type=futures` (`FuturesPositioning.jsx`)**:
-   - SQL Query: `SELECT * FROM futures_positioning ORDER BY trade_date DESC LIMIT 35`
-   - **Mismatch**: D1 returns a flat array of rows. `FuturesPositioning.jsx` expects an object with `{ contracts: [...], trendData: [...] }`.
-   - **Fix Requirement**: Transform the database rows into the structure expected by the frontend:
-     - `contracts`: Latest trade_date contracts grouped by `contract_code` (`code`, `longPosition`, `shortPosition`, `netPosition`, `longChange`, `shortChange`).
-     - `trendData`: Aggregate net positions by `trade_date` formatted as `[{ date, netPosition }]`.
-
-3. **`type=macro` (`MacroIndicators.jsx`)**:
-   - SQL Query: `SELECT * FROM macro_indicators WHERE id IN (SELECT MAX(id) FROM macro_indicators GROUP BY indicator_type) ORDER BY id DESC`
-   - **Mismatch**: D1 stores JSON strings in `data_json`. `MacroIndicators.jsx` expects an object `{ fedWatch: {...}, pce: {...}, cpi: {...}, unemployment: {...}, lastUpdated: '...' }`.
-   - **Fix Requirement**: Parse `data_json` for each `indicator_type` and aggregate them into the structured response object.
-
-4. **`type=auto-news` (`AutoNewsFeed.jsx`)**:
-   - SQL Query: `SELECT * FROM auto_events WHERE relevance_score >= ? ORDER BY relevance_score DESC, published_at DESC LIMIT 50`
-   - **Mismatch**: D1 returns `relevance_score`, `published_at`, `source_url`, `keywords` (JSON string). `AutoNewsFeed.jsx` reads `item.score`, `item.publishedAt`, `item.sourceUrl`, `item.sourceCode`, `item.keywords` (array).
-   - **Fix Requirement**: Format each item:
-     ```typescript
-     score: row.relevance_score,
-     publishedAt: row.published_at,
-     sourceUrl: row.source_url,
-     sourceCode: row.source,
-     keywords: parseJsonField(row.keywords),
-     ```
-
----
-
-## 4. Proposed Restructuring & Logic for Implementer
-
-### 4.1 Refactored `functions/api/events.ts` Execution Flow
-1. Check `context.env.DB`:
-   - If `!DB`, return `buildGetResponse(SEED_EVENTS, SEED_CALENDAR)` with fallback headers.
-2. Query D1 `events`:
-   - `SELECT * FROM events ORDER BY date DESC, time DESC`.
-   - If `eventRows.length === 0`: call `seedEvents(DB)` and re-query `events`.
-3. Query D1 `calendar_events`:
-   - `SELECT * FROM calendar_events ORDER BY date ASC, time ASC`.
-   - If `calendarRows.length === 0`: call `seedCalendar(DB)` and re-query `calendar_events`.
-4. Map `eventRows` with `rowToEvent` and `calendarRows` with `rowToCalendar`.
-5. Return standard JSON response `{ success: true, updatedAt, liveStatus, events, annualCapExData, pceData, fedWatchData, calendar }`.
-
-### 4.2 Refactored `functions/api/dashboard.ts` Execution Flow
-1. Check `context.env.DB`:
-   - If `!DB`, return empty arrays/objects per `type`.
-2. Process `type` parameter:
-   - `earnings`: Select from `earnings_tracker`, map snake_case to camelCase property aliases.
-   - `futures`: Select from `futures_positioning`, transform flat rows into `{ contracts, trendData }`.
-   - `macro`: Select from `macro_indicators`, parse `data_json` per `indicator_type`, construct `{ fedWatch, pce, cpi, unemployment, lastUpdated }`.
-   - `auto-news`: Select from `auto_events`, map `relevance_score` to `score`, `published_at` to `publishedAt`, `source_url` to `sourceUrl`, and parse `keywords`.
-   - `cron-logs`: Select top 10 from `cron_logs`.
-
----
-
-## 5. Summary Matrix of Required Restructuring
-
-| Endpoint | Target D1 Table(s) | Current Issue / Mismatch | Proposed Fix & Restructuring |
+| 订单类别 | 单笔成交金额阈值 | 资金属性 | 市场代表力量 |
 |---|---|---|---|
-| `GET /api/events` | `events`, `calendar_events` | Seed logic coupled: if one table is empty but the other is not, empty table is never seeded. | Decouple seeding for `events` and `calendar_events`. Query and return full dynamic D1 data. |
-| `GET /api/dashboard?type=earnings` | `earnings_tracker` | Column names are snake_case (`company_name`, `report_date`, `eps_estimate`), frontend expects camelCase (`company`, `earningsDate`, `epsEstimate`). | Map rows to provide dual camelCase/snake_case properties. |
-| `GET /api/dashboard?type=futures` | `futures_positioning` | Returns flat row array, frontend expects `{ contracts, trendData }`. | Aggregate flat rows into `{ contracts, trendData }`. |
-| `GET /api/dashboard?type=macro` | `macro_indicators` | `data_json` is unparsed string per indicator_type, frontend expects `{ fedWatch, pce, cpi, unemployment }`. | Parse `data_json` and construct consolidated macro object. |
-| `GET /api/dashboard?type=auto-news` | `auto_events` | Column names are `relevance_score`, `published_at`, `source_url`, frontend expects `score`, `publishedAt`, `sourceUrl`. | Map `relevance_score` -> `score`, `published_at` -> `publishedAt`, `source_url` -> `sourceUrl`. |
+| **超大单 (Super-Large)** | > 100 万元 (≥ 1,000,000 元) | 主力资金 | 机构、公募基金、超大私募、外资主力 |
+| **大单 (Large)** | 20万 ～ 100 万元 | 主力资金 | 游资、中型机构、高净值大户 |
+| **中单 (Medium)** | 4万 ～ 20 万元 | 散户/中户 | 普通中产、中等散户 |
+| **小单 (Small)** | < 4 万元 (< 40,000 元) | 散户资金 | 散户、零碎单 |
+
+- **主力资金净流入** = `超大单净额 + 大单净额`
+- **散户资金净流入** = `中单净额 + 小单净额`
+
+### 3.2 DDE (Direct Data Execution) 核心指标公式
+
+1. **DDE 大单净量 (DDX)**:
+   - **定义**: 衡量当日主力大单净买入量占股票自由流通盘比例的指标。
+   - **计算公式**:
+     $$\text{DDX} = \frac{\text{超大单净额} + \text{大单净额}}{\text{自由流通市值}} \times 100$$
+     *(注：若使用股本，则 $\text{DDX} = \frac{\text{大单买入股数} - \text{大单卖出股数}}{\text{流通总股本}} \times 100$)*
+   - **表现形式**:
+     - $\text{DDX} > 0$: **飘红**（主力净买入，红柱）
+     - $\text{DDX} < 0$: **飘绿**（主力净卖出，绿柱）
+
+2. **涨跌动因 (DDY)**:
+   - **定义**: 衡量筹码是由散户集中到机构主力，还是由机构主力分散到散户的动因指标。
+   - **计算公式**:
+     $$\text{DDY} = \frac{\text{单笔大单卖出笔数} - \text{单笔大单买入笔数}}{\text{总总股本 / 10000}} \times 100$$
+   - **逻辑说明**: 主力建仓吸筹时，买单金额大而笔数少，卖单金额小而笔数多（买笔数 < 卖笔数），因此 DDY 为正；反之主力出货时，DDY 为负。
+
+3. **主力资金净占比 (Main Fund Ratio)**:
+   - **计算公式**:
+     $$\text{主力资金净占比} = \frac{\text{超大单净额} + \text{大单净额}}{\text{全天总成交额}} \times 100\%$$
+
+4. **主力控盘状态评级规则 (Control Rating Logic)**:
+   - 结合 `ddx`、`continuous_red_days`、`main_net_ratio` 及 `change_pct` 综合判定：
+     - **主力爆买 / 高度控盘**: `continuous_red_days` ≥ 3 且 `main_net_ratio` > 15%
+     - **主力洗盘 / 逆势建仓**: `ddx` > 0 且 当日 `change_pct` < -0.5%
+     - **中度控盘**: `continuous_red_days` ≥ 2 或 `ddx_5d` > 1.5%
+     - **散户主导 / 主力出逃**: `ddx` < 0 且 `continuous_red_days` == 0
+
+---
+
+## 4. API Endpoints 与 Cron Worker 计算调度架构
+
+### 4.1 现有后端与数据流通路
+1. **现有 API (`functions/api/flow.ts`)**:
+   - 接收 `secid` 参数（如 `1.600519`）。
+   - 代理请求东方财富日线资金流 API: `https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?secid=${secid}&klt=101&lmt=30&fields1=f1,f2,f3,f7&fields2=f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65`
+   - 目前仅透传 upstream 原始 JSON 数据，未连接 D1 数据库。
+
+2. **现有 Cron Worker (`cron-worker/src/index.ts`)**:
+   - 部署在 Cloudflare Worker 上，每 30 分钟触发一次。
+   - 已具备 `isTradingDayAfterClose()` 交易日收盘检测函数，但目前仅用于中信期货持仓拉取。
+
+### 4.2 建议实现的 Backend 架构
+
+#### 1. Worker 侧定时计算与持久化 (`cron-worker`)
+在 `cron-worker` 中添加 DDE 与资金流获取模块：
+- 在交易日收盘后 (15:30 CST) 或定期批次拉取全市场 / 自选股 / 热门股的日线资金流数据。
+- 解析出 `super_large_amount`, `large_amount`, `medium_amount`, `small_amount`, `change_pct` 等。
+- 计算得出 `ddx`, `ddy`, `ddx_3d`, `ddx_5d`, `continuous_red_days`, `control_rating`。
+- 执行 `db.batch()` 写入 `fund_flow_daily` 与 `dde_indicators` 两张表。
+
+#### 2. Pages Functions 侧查询接口 (`functions/api/flow.ts` & `functions/api/dashboard.ts`)
+- **个股 DDE 与资金流明细 (`GET /api/flow?secid=1.600519`)**:
+  - 优先从 D1 数据库 `fund_flow_daily` 与 `dde_indicators` 联表查询最近 30/150 天的历史趋势数据。
+  - 若 D1 无数据或未绑定，自动降级 fallback 到东方财富 Live API 并实时计算 DDX/DDY 返回给前端。
+- **主力爆买 Top20 榜单与选股信号 (`GET /api/dashboard?type=dde_top`)**:
+  - 查询 D1 中最新交易日 `dde_indicators` 表：`SELECT * FROM dde_indicators WHERE trade_date = latest_date ORDER BY ddx DESC LIMIT 20`。
+  - 查询连续飘红信号：`SELECT * FROM dde_indicators WHERE continuous_red_days >= 3`。
+
+---
+
+## 5. 结论与后续实现建议
+1. 数据库准备：更新 `schema.sql` 包含 `fund_flow_daily` 与 `dde_indicators` 表，并使用 `wrangler d1 execute` 执行。
+2. 数据引擎扩展：在 `cron-worker` 与 `functions/api/flow.ts` 中实现 DDE 量化计算逻辑。
+3. 前端集成：在 `StockDetail.jsx` K 线图下方接入由时间轴严格对齐的 DDX 飘红柱状图，并在 `Events.jsx` 和 `Signals.jsx` 呈现主力爆买 Top20 榜单。

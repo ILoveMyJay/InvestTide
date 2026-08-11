@@ -1,37 +1,28 @@
-# Project Implementation Plan: StockScope Dynamic Data & Cloudflare D1 Integration
+# Implementation Plan — StockScope Multi-Market Data Engine & DDE System
 
-## Overview
-Transform StockScope financial dashboard from hardcoded static fallback arrays to dynamic data fetched from Cloudflare D1 database and real-time APIs. Upgrade `cron-worker` with Event Promoter logic to auto-promoted and persist high-relevance financial news/events into D1 tables. Decouple Pages Functions and frontend components, build Vite production bundle, and deploy to Cloudflare Pages via wrangler.
+## Objective
+Build a multi-market, multi-source financial data engine with fallback mechanisms, a DDE (Data Display Equilibrium) & Main Fund Flow calculation and D1 persistence backend, and frontend visualizations in StockDetail.jsx, Events.jsx, and Signals.jsx, verified by clean build (`npm run build`).
 
-## Key Requirements & Milestones
-1. **R1: Cron Worker Event Promoter & D1 Persistence**
-   - Upgrade `cron-worker` to poll financial data sources (Wallstreetcn, Eastmoney, CNBC, FRED, etc.).
-   - Implement Event Promoter filter (`relevanceScore >= 80` or keywords: 并购/重组/政策/美联储决议).
-   - Construct structured `EventItem` and write into D1 `events` and `calendar_events` tables.
-2. **R2: Pages Functions Decoupling & D1 Database Priority**
-   - Refactor `functions/api/events.ts` and `functions/api/dashboard.ts`.
-   - Remove hard dependencies on static `SEED_EVENTS` / `SEED_CALENDAR` arrays.
-   - Return dynamic data from D1 database when records exist.
-3. **R3: Frontend Hardcode Cleanup, Build & Cloudflare Pages Deployment**
-   - Inspect and clean frontend components (`/events` timeline, 7x24 news, calendar, etc.) from residual hardcoded static fallbacks.
-   - Run `npm run build` to verify clean Vite build without TS/JSX errors.
-   - Deploy to Cloudflare Pages via `npx wrangler pages deploy ./dist --project-name=stockscope`.
-   - Verify live deployed online API outputs.
-4. **E2E Testing Track**
-   - Develop automated test suite covering end-to-end data pipeline: scraper -> D1 -> Pages API -> Frontend.
+## Phases
 
-## Phased Workflow
-- **Phase 0: Codebase & Specification Survey** (3 Parallel Explorers)
-  - Explorer 1: `cron-worker` structure, D1 schema/migrations, data sources, Event Promoter logic.
-  - Explorer 2: `functions/api/` APIs, D1 bindings, static seed arrays, data models.
-  - Explorer 3: Frontend components in `src/`, static hardcoded fallback usages, Vite build script, Wrangler Pages deployment setup.
-- **Phase 1: Architecture & Decomposition (`PROJECT.md`)**
-  - Merge Explorer findings into `PROJECT.md`.
-  - Define feature inventory, milestone boundaries, interface contracts, and E2E test plan.
-- **Phase 2: Milestone Execution (Dual Track)**
-  - E2E Testing Orchestration (Test Suite creation & publish `TEST_READY.md`).
-  - Implementation Sub-orchestrators for R1, R2, R3.
-  - Iteration loops: Explorer -> Worker -> Reviewer -> Challenger -> teamwork_preview_auditor.
-- **Phase 3: Final Verification & Deployment**
-  - Verify 100% E2E test passing and clean forensic audit.
-  - Deploy to Cloudflare Pages and verify live online API endpoints.
+### Phase 0: Survey & Codebase Architecture Discovery
+- Dispatch 3 parallel Explorers:
+  - `explorer_1`: Backend & Data Engine survey (multi-market tickers, free fallbacks Yahoo/AkShare/EastMoney, AI news search SerpAPI/Tavily/Bocha, US social sentiment).
+  - `explorer_2`: DDE Calculation & D1 Database survey (Cloudflare D1 binding, `fund_flow_daily` and `dde_indicators` schemas, super-large/large/medium/small order calculations, DDX/DDY metrics).
+  - `explorer_3`: Frontend UI & Build survey (`StockDetail.jsx` K-line and DDX bar chart alignment, `Events.jsx`, `Signals.jsx`, Top20 main fund buying & DDE continuous red signals, build configuration).
+- Merge Explorer findings into `PROJECT.md`.
+
+### Phase 1: Milestone Decomposition & Interface Definition
+- Milestone 1 (M1): Multi-Market & Multi-Source Data Engine with Fallbacks.
+- Milestone 2 (M2): DDE & Main Fund Flow System with D1 Tables (`fund_flow_daily`, `dde_indicators`).
+- Milestone 3 (M3): Frontend UI Dashboard & Visualizations (`StockDetail.jsx`, `Events.jsx`, `Signals.jsx`).
+- Milestone 4 (M4): Integration, Build & E2E Verification (`npm run build` & validation).
+
+### Phase 2: Execution & Verification
+- Per milestone: Explorer -> Worker -> Reviewer -> Challenger -> Auditor -> Gate check.
+- Track progress, resolve issues, ensure zero integrity violations.
+
+### Phase 3: Final Build & Handoff
+- Verify clean `npm run build`.
+- Final audit and synthesis.
+- Report completion to Sentinel.

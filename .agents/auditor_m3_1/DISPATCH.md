@@ -1,21 +1,29 @@
-## 2026-08-07T05:23:09Z
+## 2026-08-11T06:20:42Z
+You are m3_auditor_1 performing forensic integrity audit on Milestone 3 code changes in StockScope.
+Working directory: e:/aicode/qoder/finance/.agents/auditor_m3_1/
 
-<USER_REQUEST>
-You are auditor_m3_1 (role: teamwork_preview_auditor).
-Your working directory is: e:\aicode\qoder\finance\.agents\auditor_m3_1
+Read state files:
+- e:/aicode/qoder/finance/ORIGINAL_REQUEST.md
+- e:/aicode/qoder/finance/.agents/orchestrator/PROJECT.md
+- e:/aicode/qoder/finance/.agents/worker_m3_1/handoff.md
 
-Objective:
-Perform forensic integrity verification for Milestone R3.
+Audit tasks:
+1. Inspect all files modified/created in Milestone 3:
+   - `src/services/api.js`
+   - `src/components/charts/KLineChart.jsx`
+   - `src/components/stock/DdeDashboardPanel.jsx`
+   - `src/pages/StockDetail.jsx`
+   - `src/components/dashboard/MainFundLeaderboard.jsx`
+   - `src/pages/Events.jsx`
+   - `src/strategies/ddeRed.js`
+   - `src/strategies/index.js`
+   - `src/pages/Signals.jsx`
+   - `src/components/signals/SignalCard.jsx`
+   - `src/components/signals/StrategyInfo.jsx`
+2. Perform integrity forensics:
+   - Check for hardcoded test results, facade implementations, or dummy mock returns bypassing real logic.
+   - Check that control ratings, order breakdowns, and strategy signals derive dynamically from genuine DDE data.
+   - Check that `npm run build` compiles clean without warnings/errors suppressing types.
 
-Inputs to read:
-- e:\aicode\qoder\finance\.agents\ORIGINAL_REQUEST.md
-- e:\aicode\qoder\finance\.agents\orchestrator\PROJECT.md
-- e:\aicode\qoder\finance\.agents\sub_orch_m3\SCOPE.md
-- e:\aicode\qoder\finance\.agents\worker_m3_1\handoff.md
-
-Tasks:
-1. Run forensic checks on all git changes in `src/components/events/`. Verify no hidden hardcoded mock data, dummy fallback arrays, or static string overrides were added or retained.
-2. Verify build artifacts and Cloudflare Pages deployment parameters (`wrangler.jsonc`, `package.json`, `./dist` build output).
-3. Verify live endpoint `https://stockscope-f2m.pages.dev/api/events` payload is genuinely dynamic D1 data.
-4. Write `e:\aicode\qoder\finance\.agents\auditor_m3_1\handoff.md` with explicit verdict: CLEAN or INTEGRITY VIOLATION. Send message back to parent when done.
-</USER_REQUEST>
+Write your forensic audit report and explicit verdict (`CLEAN` or `INTEGRITY_VIOLATION`) to `e:/aicode/qoder/finance/.agents/auditor_m3_1/handoff.md`.
+Send message back to parent orchestrator.

@@ -1,11 +1,14 @@
-## 2026-08-07T05:19:02Z
-You are explorer_2 (role: teamwork_preview_explorer).
-Your working directory is: e:\aicode\qoder\finance\.agents\explorer_2
+## 2026-08-11T01:53:21Z
+<USER_REQUEST>
+You are explorer_2 working in e:/aicode/qoder/finance/.agents/explorer_2/.
+Read the original request at e:/aicode/qoder/finance/ORIGINAL_REQUEST.md.
 
-Task: Inspect and investigate Cloudflare Pages Functions and API endpoints for Requirement R2.
-1. Read e:\aicode\qoder\finance\.agents\ORIGINAL_REQUEST.md.
-2. Investigate functions/api/events.ts, functions/api/dashboard.ts, and any related API routes or D1 helper utilities.
-3. Identify all hardcoded static seed arrays (such as SEED_EVENTS, SEED_CALENDAR) and fallback mechanisms.
-4. Determine the precise SQL queries needed to fetch dynamic data from D1 tables events and calendar_events, and how to restructure functions/api responses.
-5. Write your detailed findings to e:\aicode\qoder\finance\.agents\explorer_2\analysis.md and summary handoff report to e:\aicode\qoder\finance\.agents\explorer_2\handoff.md.
-6. Send a message to parent with your handoff summary.
+Your mission is to conduct a technical survey of the codebase regarding:
+1. Cloudflare D1 database configuration (wrangler.json/jsonc, schema migrations, bindings).
+2. Schemas and requirements for `fund_flow_daily` and `dde_indicators` tables.
+3. Order classification logic (super-large >100w, large 20-100w, medium, small orders) and DDE indicators (DDX, DDY, main fund ratio).
+4. Server/worker/API endpoints or cron jobs for calculating and persisting DDE data.
+
+Investigate all relevant database, worker, schema, and API files in the repository.
+Write your comprehensive analysis and findings to e:/aicode/qoder/finance/.agents/explorer_2/analysis.md and deliver handoff.md. Report back via send_message to orchestrator when finished.
+</USER_REQUEST>

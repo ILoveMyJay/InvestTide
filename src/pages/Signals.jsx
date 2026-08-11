@@ -39,10 +39,43 @@ export function Signals() {
       const results = await Promise.allSettled(
         batch.map(async (stock) => {
           try {
-            const json = await fetchWithRetry(`/api/kline?secid=${stock.secid}&klt=101&lmt=120`);
-            const parsed = parseKlines(json);
-            const klines = parsed.data || [];
+            const [kRes, ddeRes] = await Promise.allSettled([
+              fetchWithRetry(`/api/kline?secid=${stock.secid}&klt=101&lmt=120`),
+              fetchWithRetry(`/api/dde?code=${stock.code}&days=120`),
+            ]);
+
+            let klines = [];
+            if (kRes.status === 'fulfilled') {
+              const parsed = parseKlines(kRes.value);
+              klines = parsed.data || [];
+            }
+
             if (klines.length > 0) {
+              // 若 DDE 异步请求成功，将历史 DDE 指标按日期合并至 K 线
+              if (ddeRes.status === 'fulfilled' && ddeRes.value?.success && Array.isArray(ddeRes.value.history)) {
+                const ddeMap = new Map();
+                ddeRes.value.history.forEach(item => {
+                  if (item.date) ddeMap.set(item.date, item);
+                });
+
+                klines = klines.map(k => {
+                  const dde = ddeMap.get(k.date);
+                  return {
+                    ...k,
+                    ddx: dde ? dde.ddx : 0,
+                    ddy: dde ? dde.ddy : 0,
+                    ddz: dde ? dde.ddz : 0,
+                    superLargeNet: dde ? dde.superLargeNet : 0,
+                    largeNet: dde ? dde.largeNet : 0,
+                    mediumNet: dde ? dde.mediumNet : 0,
+                    smallNet: dde ? dde.smallNet : 0,
+                    mainRatio: dde ? dde.mainRatio : 0,
+                    continuousRedDays: dde ? dde.continuousRedDays : 0,
+                    controlRating: dde ? (dde.controlRating || dde.rating) : '中性',
+                  };
+                });
+              }
+
               const detected = runAllStrategies(klines);
               return detected.map(sig => ({
                 ...sig,

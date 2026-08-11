@@ -1,3 +1,8 @@
+// src/services/api.js
+// StockScope 前端核心 API 请求服务 (带重试、多源 JSONP 兜底与 Edge API 桥接)
+
+import { parseTicker } from '../utils/ticker.js';
+
 // 内存缓存 Map
 const dataCache = new Map();
 
@@ -38,7 +43,7 @@ export function fetchJsonp(url, timeoutMs = 8000) {
 
 // 将 Pages Functions API 路由转换为直接的东方财富 Live API URL (JSONP 备用)
 function getDirectEastmoneyUrl(apiUrl) {
-  const urlObj = new URL(apiUrl, window.location.origin);
+  const urlObj = new URL(apiUrl, typeof window !== 'undefined' ? window.location.origin : 'http://localhost');
   const pathname = urlObj.pathname;
   const searchParams = urlObj.searchParams;
   const ut = 'fa5fd1943c7b386f172d6893dbfba10b';
@@ -50,7 +55,8 @@ function getDirectEastmoneyUrl(apiUrl) {
   }
 
   if (pathname.startsWith('/api/kline')) {
-    const secid = searchParams.get('secid') || '1.000001';
+    const rawSecid = searchParams.get('secid') || '1.000001';
+    const secid = parseTicker(rawSecid).eastmoneySecId;
     const klt = searchParams.get('klt') || '101';
     const lmt = searchParams.get('lmt') || '300';
     const fields1 = 'f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13';
@@ -59,13 +65,24 @@ function getDirectEastmoneyUrl(apiUrl) {
   }
 
   if (pathname.startsWith('/api/quote')) {
-    const secids = searchParams.get('secids') || '1.600519,0.000001,0.300750';
+    const rawSecids = searchParams.get('secids') || searchParams.get('secid') || '1.600519,0.000001,0.300750';
+    const secids = rawSecids.split(',').map(s => parseTicker(s).eastmoneySecId).join(',');
     const fields = 'f2,f3,f4,f5,f6,f9,f12,f14,f20,f21,f23,f127';
     return `https://push2.eastmoney.com/api/qt/ulist.np/get?secids=${secids}&fields=${fields}&fltt=2&invt=2&ut=${ut}`;
   }
 
+  if (pathname.startsWith('/api/dde')) {
+    const rawCode = searchParams.get('code') || searchParams.get('secid') || '600519';
+    const secid = parseTicker(rawCode).eastmoneySecId;
+    const lmt = searchParams.get('days') || searchParams.get('lmt') || '150';
+    const fields1 = 'f1,f2,f3,f7';
+    const fields2 = 'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65';
+    return `https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?secid=${secid}&klt=101&lmt=${lmt}&fields1=${fields1}&fields2=${fields2}`;
+  }
+
   if (pathname.startsWith('/api/flow')) {
-    const secid = searchParams.get('secid') || '1.600519';
+    const rawSecid = searchParams.get('secid') || '1.600519';
+    const secid = parseTicker(rawSecid).eastmoneySecId;
     const fields1 = 'f1,f2,f3,f7';
     const fields2 = 'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61,f62,f63,f64,f65';
     return `https://push2his.eastmoney.com/api/qt/stock/fflow/daykline/get?secid=${secid}&klt=101&lmt=30&fields1=${fields1}&fields2=${fields2}`;
@@ -139,6 +156,41 @@ export async function fetchWithRetry(url, options = {}, retries = 1, timeoutMs =
   }
 }
 
+// 行情接口导出
+export async function fetchQuote(secids) {
+  if (!secids) return null;
+  const normalizedSecids = secids.split(',').map(s => parseTicker(s).eastmoneySecId).join(',');
+  return fetchWithRetry(`/api/quote?secids=${encodeURIComponent(normalizedSecids)}`, {}, 1, 5000);
+}
+
+// K 线数据接口导出
+export async function fetchKline(secid, klt = '101', lmt = '300') {
+  if (!secid) return null;
+  const normalizedSecid = parseTicker(secid).eastmoneySecId;
+  return fetchWithRetry(`/api/kline?secid=${encodeURIComponent(normalizedSecid)}&klt=${klt}&lmt=${lmt}`, {}, 1, 6000);
+}
+
+// DDE 大单净量接口导出
+export async function fetchDde(code, days = '150') {
+  if (!code) return null;
+  return fetchWithRetry(`/api/dde?code=${encodeURIComponent(code)}&days=${days}`, {}, 1, 6000);
+}
+
+// AI 新闻搜索与全网新闻接口导出
+export async function fetchNews(query = 'AI 科技 美股', category = 'all', limit = 30) {
+  const params = new URLSearchParams({ q: query, category, limit: String(limit) });
+  return fetchWithRetry(`/api/news?${params.toString()}`, {}, 1, 6000);
+}
+
+// 美股与全球社交舆情接口导出
+export async function fetchSocialSentiment(symbol = 'NVDA', market = '', limit = 20) {
+  const norm = parseTicker(symbol);
+  const targetSymbol = norm.symbol || symbol;
+  const targetMarket = market || norm.market.toLowerCase();
+  const params = new URLSearchParams({ symbol: targetSymbol, market: targetMarket, limit: String(limit) });
+  return fetchWithRetry(`/api/social-sentiment?${params.toString()}`, {}, 1, 6000);
+}
+
 // 获取全球宏观与科技重大事件 & CapEx 监控数据
 export async function fetchMarketEvents() {
   return fetchWithRetry('/api/events', {}, 1, 5000);
@@ -175,4 +227,3 @@ export async function fetchDashboardData(type, params = {}) {
   const queryParams = new URLSearchParams({ type, ...params });
   return fetchWithRetry(`/api/dashboard?${queryParams}`, {}, 1, 5000);
 }
-
