@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Trash2, ArrowUpRight, ArrowDownRight } from 'lucide-react';
 import { formatPrice, formatChange, formatAmount } from '../../utils/format';
 import { MiniSparkline } from '../charts/MiniSparkline';
+import { parseTicker } from '../../utils/ticker';
 
 export function WatchlistTable({ items = [], quotes = {}, onDelete }) {
   const navigate = useNavigate();
@@ -35,11 +36,23 @@ export function WatchlistTable({ items = [], quotes = {}, onDelete }) {
         </thead>
         <tbody className="divide-y divide-border/60 text-xs">
           {items.map((item) => {
-            const q = quotes[item.symbol] || {};
-            const price = q.price || q.f2 || 100;
-            const changePct = q.changePct || q.f3 || 0;
-            const volume = q.volume || q.f5 || 100000;
-            const pe = q.pe || q.f9 || 18.5;
+            const norm = parseTicker(item.symbol || item.code || '');
+            const q = quotes[item.symbol]
+              || quotes[item.secid]
+              || quotes[norm.symbol]
+              || quotes[norm.prefixedSymbol]
+              || quotes[norm.eastmoneySecId]
+              || {};
+
+            const rawPrice = q.price ?? q.f2;
+            const hasPrice = rawPrice !== undefined && rawPrice !== null && rawPrice > 0;
+            const price = hasPrice ? rawPrice : null;
+
+            const changePct = q.changePct ?? q.f3 ?? 0;
+            const rawVolume = q.volume ?? q.f5;
+            const volume = (rawVolume !== undefined && rawVolume !== null && rawVolume > 0) ? rawVolume : null;
+            const rawPe = q.pe ?? q.f9;
+            const pe = (rawPe !== undefined && rawPe !== null && rawPe > 0) ? rawPe : null;
             const isUp = changePct >= 0;
 
             return (
@@ -60,28 +73,32 @@ export function WatchlistTable({ items = [], quotes = {}, onDelete }) {
                   </div>
                 </td>
                 <td className="py-3.5 px-4 font-bold font-numeric text-foreground">
-                  {formatPrice(price)}
+                  {hasPrice ? formatPrice(price) : '—'}
                 </td>
                 <td className="py-3.5 px-4">
-                  <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded font-numeric font-bold text-xs ${
-                      isUp
-                        ? 'bg-stock-up/10 text-stock-up'
-                        : 'bg-stock-down/10 text-stock-down'
-                    }`}
-                  >
-                    {isUp ? <ArrowUpRight className="w-3 h-3 mr-0.5" /> : <ArrowDownRight className="w-3 h-3 mr-0.5" />}
-                    {formatChange(changePct)}
-                  </span>
+                  {hasPrice ? (
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded font-numeric font-bold text-xs ${
+                        isUp
+                          ? 'bg-stock-up/10 text-stock-up'
+                          : 'bg-stock-down/10 text-stock-down'
+                      }`}
+                    >
+                      {isUp ? <ArrowUpRight className="w-3 h-3 mr-0.5" /> : <ArrowDownRight className="w-3 h-3 mr-0.5" />}
+                      {formatChange(changePct)}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
                 </td>
                 <td className="py-3.5 px-4 hidden md:table-cell w-36">
                   <MiniSparkline isUp={isUp} height={28} />
                 </td>
                 <td className="py-3.5 px-4 font-numeric text-muted-foreground hidden lg:table-cell">
-                  {formatAmount(volume)}
+                  {volume !== null ? formatAmount(volume) : '—'}
                 </td>
                 <td className="py-3.5 px-4 font-numeric text-muted-foreground hidden lg:table-cell">
-                  {formatPrice(pe)}
+                  {pe !== null ? formatPrice(pe) : '—'}
                 </td>
                 <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                   <button

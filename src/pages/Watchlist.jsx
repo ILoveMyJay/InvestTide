@@ -5,6 +5,8 @@ import { fetchWithRetry } from '../services/api';
 import { WatchlistTable } from '../components/watchlist/WatchlistTable';
 import { AddStockModal } from '../components/watchlist/AddStockModal';
 
+import { parseTicker } from '../utils/ticker';
+
 export function Watchlist() {
   const { items, addStock, removeStock, refresh } = useWatchlist();
   const [activeGroup, setActiveGroup] = useState('全部');
@@ -15,18 +17,29 @@ export function Watchlist() {
   // 批量拉取自选股实时行情
   const loadQuotes = async () => {
     if (!items || items.length === 0) return;
-    const secids = items.map(i => i.secid).join(',');
+    const secids = items
+      .map(i => i.secid || parseTicker(i.symbol || i.code).eastmoneySecId)
+      .filter(Boolean)
+      .join(',');
+
     try {
       const json = await fetchWithRetry(`/api/quote?secids=${secids}`);
       const list = json?.data?.diff || [];
       const qMap = {};
       list.forEach(item => {
-        qMap[item.f12] = {
+        const quoteObj = {
           price: item.f2,
           changePct: item.f3,
           volume: item.f5,
           pe: item.f9,
         };
+        const code = item.f12;
+        if (code) qMap[code] = quoteObj;
+        if (item.secid) qMap[item.secid] = quoteObj;
+        const norm = parseTicker(item.secid || code);
+        if (norm.symbol) qMap[norm.symbol] = quoteObj;
+        if (norm.prefixedSymbol) qMap[norm.prefixedSymbol] = quoteObj;
+        if (norm.eastmoneySecId) qMap[norm.eastmoneySecId] = quoteObj;
       });
       setQuotes(qMap);
     } catch (e) {
