@@ -1,0 +1,14 @@
+name = "stockscope-cron"
+main = "src/index.ts"
+compatibility_date = "2026-07-21"
+
+[triggers]
+crons = ["*/30 * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "stockscope-db"
+database_id = "f6a370fc-f012-4d97-8245-415f895c80f3"
+
+[vars]
+FRED_API_KEY = "6747b9986c0e47a12e3be3118993d7ee"

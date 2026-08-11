@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "stockscope",
+  "pages_build_output_dir": "./dist",
+  "compatibility_date": "2026-07-21",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "stockscope-db",
+      "database_id": "f6a370fc-f012-4d97-8245-415f895c80f3"
+    }
+  ],
+  "vars": {
+    "JWT_SECRET": "stockscope-jwt-secret-key-2026"
+  }
+}
