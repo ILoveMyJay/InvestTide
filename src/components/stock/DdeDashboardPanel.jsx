@@ -2,16 +2,19 @@ import React from 'react';
 import { Flame, TrendingUp, RefreshCw, AlertTriangle, ShieldCheck } from 'lucide-react';
 
 export function DdeDashboardPanel({ summary = {}, latestItem = {} }) {
-  const ddx = latestItem.ddx ?? summary.ddx ?? 0;
-  const ddy = latestItem.ddy ?? summary.ddy ?? 0;
-  const mainRatio = latestItem.mainRatio ?? summary.mainNetRatio ?? 0;
-  const continuousRedDays = latestItem.continuousRedDays ?? summary.continuousRedDays ?? 0;
-  const rating = latestItem.controlRating || latestItem.rating || summary.controlRating || '中性';
+  const safeSummary = summary || {};
+  const safeLatest = latestItem || {};
 
-  const superLargeNet = latestItem.superLargeNet ?? summary.superLargeNet ?? 0;
-  const largeNet = latestItem.largeNet ?? summary.largeNet ?? 0;
-  const mediumNet = latestItem.mediumNet ?? summary.mediumNet ?? 0;
-  const smallNet = latestItem.smallNet ?? summary.smallNet ?? 0;
+  const ddx = safeLatest.ddx ?? safeSummary.ddx ?? 0;
+  const ddy = safeLatest.ddy ?? safeSummary.ddy ?? 0;
+  const mainRatio = safeLatest.mainRatio ?? safeSummary.mainNetRatio ?? 0;
+  const continuousRedDays = safeLatest.continuousRedDays ?? safeSummary.continuousRedDays ?? 0;
+  const rating = safeLatest.controlRating || safeLatest.rating || safeSummary.controlRating || '中性';
+
+  const superLargeNet = safeLatest.superLargeNet ?? safeSummary.superLargeNet ?? 0;
+  const largeNet = safeLatest.largeNet ?? safeSummary.largeNet ?? 0;
+  const mediumNet = safeLatest.mediumNet ?? safeSummary.mediumNet ?? 0;
+  const smallNet = safeLatest.smallNet ?? safeSummary.smallNet ?? 0;
 
   const mainInflow = superLargeNet + largeNet;
   const retailInflow = mediumNet + smallNet;

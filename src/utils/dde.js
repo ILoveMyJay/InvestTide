@@ -155,7 +155,7 @@ export function calculateDdeSeries(dailyRecords) {
   let continuousRedCount = 0;
 
   for (let i = 0; i < dailyRecords.length; i++) {
-    const raw = dailyRecords[i];
+    const raw = dailyRecords[i] || {};
     const superLargeNet = Number(raw.superLargeNet ?? raw.super_large_amount ?? raw.f56 ?? 0);
     const largeNet = Number(raw.largeNet ?? raw.large_amount ?? raw.f55 ?? 0);
     const mediumNet = Number(raw.mediumNet ?? raw.medium_amount ?? raw.f54 ?? 0);

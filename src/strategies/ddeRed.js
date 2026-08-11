@@ -11,16 +11,20 @@ import { calculateDdeSeries } from '../utils/dde.js';
 export function detectDdeRedSignals(seriesData) {
   if (!Array.isArray(seriesData) || seriesData.length === 0) return [];
 
-  // 如果传入的是原始 K 线，先自动增强计算 DDE 系列指标
-  const ddeSeries = (seriesData[0] && seriesData[0].ddx !== undefined)
-    ? seriesData 
-    : calculateDdeSeries(seriesData);
+  const safeInput = seriesData.filter(Boolean);
+  if (safeInput.length === 0) return [];
 
+  // 如果传入的是原始 K 线，先自动增强计算 DDE 系列指标
+  const rawSeries = (safeInput[0] && safeInput[0].ddx !== undefined)
+    ? safeInput 
+    : calculateDdeSeries(safeInput);
+
+  const ddeSeries = (rawSeries || []).filter(Boolean);
   const signals = [];
 
   for (let i = 1; i < ddeSeries.length; i++) {
-    const prev = ddeSeries[i - 1];
-    const curr = ddeSeries[i];
+    const prev = ddeSeries[i - 1] || {};
+    const curr = ddeSeries[i] || {};
 
     const redDays = curr.continuousRedDays || 0;
     const ddx = curr.ddx || 0;
