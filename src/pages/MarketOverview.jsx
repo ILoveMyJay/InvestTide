@@ -14,6 +14,7 @@ export function MarketOverview({ setLastUpdated }) {
   const [klineData, setKlineData] = useState([]);
   const [period, setPeriod] = useState('101'); // 101日K, 102周K, 103月K
   const [chartHeight, setChartHeight] = useState(660); // 默认 660px，高容限防剪切
+  const [klineLoading, setKlineLoading] = useState(false);
   const [marketStats, setMarketStats] = useState({});
   const [sectorFlows, setSectorFlows] = useState([]);
 
@@ -31,6 +32,7 @@ export function MarketOverview({ setLastUpdated }) {
 
   // 拉取大盘 K 线
   const loadKline = async () => {
+    setKlineLoading(true);
     try {
       const json = await fetchWithRetry(`/api/kline?secid=${selectedSecid}&klt=${period}&lmt=300`);
       const parsed = parseKlines(json);
@@ -38,6 +40,8 @@ export function MarketOverview({ setLastUpdated }) {
       setKlineData(klineList);
     } catch (e) {
       console.warn('Failed to load kline:', e);
+    } finally {
+      setKlineLoading(false);
     }
   };
 
@@ -118,11 +122,32 @@ export function MarketOverview({ setLastUpdated }) {
       {/* 2. 大盘 K 线图 (高度 600px) */}
       <div className="bg-card border border-border rounded-xl p-4 space-y-4">
         <div className="flex items-center justify-between border-b border-border/50 pb-3">
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center space-x-3 flex-wrap gap-y-1">
             <h3 className="font-bold text-base text-foreground">
               {Object.values(INDEX_MAP).find(i => i.secid === selectedSecid)?.name || '大盘走势图'}
             </h3>
-            <span className="text-xs text-muted-foreground font-numeric">{selectedSecid}</span>
+            <span className="text-xs text-muted-foreground font-numeric bg-secondary/80 px-2 py-0.5 rounded">{selectedSecid}</span>
+            {(() => {
+              const curMeta = Object.values(INDEX_MAP).find(i => i.secid === selectedSecid);
+              const curData = curMeta ? indicesData[curMeta.code] : null;
+              if (curData && curData.price > 0) {
+                const isUp = curData.changePct >= 0;
+                return (
+                  <span className={`text-xs font-numeric font-bold px-2 py-0.5 rounded ${
+                    isUp ? 'bg-red-500/10 text-red-500 border border-red-500/20' : 'bg-emerald-500/10 text-emerald-500 border border-emerald-500/20'
+                  }`}>
+                    {curData.price.toFixed(2)} ({isUp ? '+' : ''}{curData.changePct.toFixed(2)}%)
+                  </span>
+                );
+              }
+              return null;
+            })()}
+            {klineLoading && (
+              <span className="text-xs text-primary animate-pulse flex items-center gap-1 font-medium ml-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-primary inline-block" />
+                行情加载中...
+              </span>
+            )}
           </div>
 
           <div className="flex items-center space-x-3">

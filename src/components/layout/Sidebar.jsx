@@ -54,22 +54,35 @@ export function Sidebar({ user, onLogout }) {
 
       {/* 底部功能栏 */}
       <div className="p-4 border-t border-border/50 space-y-3">
-        {/* 用户登录状态与退出 */}
+        {/* 用户登录状态与登录/退出切换 */}
         <div className="flex items-center justify-between px-2 py-1.5 rounded-lg bg-secondary/50">
           <div className="flex items-center space-x-2">
-            <div className="w-7 h-7 rounded-full bg-primary/20 flex items-center justify-center text-primary text-xs font-bold">
+            <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
+              user ? 'bg-primary/20 text-primary' : 'bg-muted text-muted-foreground'
+            }`}>
               <ShieldCheck className="w-4 h-4" />
             </div>
-            <span className="text-xs font-semibold text-foreground">admin</span>
+            <span className="text-xs font-semibold text-foreground">
+              {user ? (user.username || 'admin') : '访客体验'}
+            </span>
           </div>
-          {onLogout && (
-            <button
-              onClick={onLogout}
-              className="p-1 rounded-md text-muted-foreground hover:text-stock-up hover:bg-stock-up/10 transition-colors"
-              title="退出登录"
+          {user ? (
+            onLogout && (
+              <button
+                onClick={onLogout}
+                className="p-1 rounded-md text-muted-foreground hover:text-stock-up hover:bg-stock-up/10 transition-colors"
+                title="退出登录"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            )
+          ) : (
+            <NavLink
+              to="/login"
+              className="text-[11px] px-2 py-0.5 rounded bg-primary text-primary-foreground font-semibold hover:opacity-90 transition-opacity"
             >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
+              登录
+            </NavLink>
           )}
         </div>
 

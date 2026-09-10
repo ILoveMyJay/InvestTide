@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { TrendingUp, Lock, User, KeyRound } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { TrendingUp, Lock, User, KeyRound, ArrowLeft } from 'lucide-react';
 
 export function Login({ onSuccess }) {
+  const navigate = useNavigate();
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('admin123');
   const [error, setError] = useState('');
@@ -21,7 +23,8 @@ export function Login({ onSuccess }) {
 
       const json = await res.json();
       if (res.ok && json.success) {
-        onSuccess(json);
+        if (onSuccess) onSuccess(json);
+        navigate('/');
       } else {
         setError(json.error || '登录失败，请检查账号密码');
       }
@@ -87,6 +90,16 @@ export function Login({ onSuccess }) {
             {loading ? '验证中...' : '进入平台'}
           </button>
         </form>
+
+        <div className="text-center pt-1">
+          <button
+            onClick={() => navigate('/')}
+            className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center transition-colors"
+          >
+            <ArrowLeft className="w-3 h-3 mr-1" />
+            以访客身份浏览大盘与事件
+          </button>
+        </div>
       </div>
     </div>
   );

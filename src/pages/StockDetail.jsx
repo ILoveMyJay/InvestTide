@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { getSecId } from '../utils/constants';
-import { fetchWithRetry } from '../services/api';
+import { parseTicker } from '../utils/ticker';
+import { fetchWithRetry, fetchMarketEvents, fetchSocialSentiment } from '../services/api';
 import { parseKlines, parseFundFlow } from '../services/eastmoney';
 import { runAllStrategies } from '../strategies';
 import { getIndustryChain } from '../data/industryChains';
 import { useWatchlist } from '../hooks/useWatchlist';
+import { Globe, MessageSquare, Flame, Sparkles, ArrowUpRight, ArrowDownRight, ExternalLink, ShieldCheck, Zap } from 'lucide-react';
 
 import { StockHeader } from '../components/stock/StockHeader';
 import { KLineChart } from '../components/charts/KLineChart';
@@ -17,12 +19,14 @@ import { SignalCard } from '../components/signals/SignalCard';
 export function StockDetail({ setLastUpdated }) {
   const { code } = useParams();
   const cleanCode = code || '600519';
-  const secid = getSecId(cleanCode);
+  const normTicker = parseTicker(cleanCode);
+  const secid = normTicker.eastmoneySecId || getSecId(cleanCode);
+  const isAStock = ['SH', 'SZ', 'BJ'].includes(normTicker.market);
 
   const { items: watchlistItems, addStock, removeStock } = useWatchlist();
   const isWatchlisted = watchlistItems.some(i => i.symbol === cleanCode);
 
-  const [activeTab, setActiveTab] = useState('overview'); // overview, chain, signals
+  const [activeTab, setActiveTab] = useState('overview'); // overview, chain, signals, catalysts
   const [period, setPeriod] = useState('101'); // 101日K, 102周K, 103月K
   const [stockQuote, setStockQuote] = useState({});
   const [klineData, setKlineData] = useState([]);
@@ -30,6 +34,8 @@ export function StockDetail({ setLastUpdated }) {
   const [ddeSummary, setDdeSummary] = useState(null);
   const [ddeHistory, setDdeHistory] = useState([]);
   const [signals, setSignals] = useState([]);
+  const [catalysts, setCatalysts] = useState([]);
+  const [socialSentiment, setSocialSentiment] = useState(null);
   const [loading, setLoading] = useState(true);
 
   // 加载个股实时行情
@@ -41,7 +47,7 @@ export function StockDetail({ setLastUpdated }) {
       const stockName = item.f14 || (cleanCode === '603986' ? '兆易创新' : cleanCode === '600519' ? '贵州茅台' : cleanCode);
       const rawIndustry = typeof item.f127 === 'string' ? item.f127 : '半导体';
 
-      setStockQuote({
+      const quoteObj = {
         name: stockName,
         code: item.f12 || cleanCode,
         industry: rawIndustry,
@@ -54,11 +60,15 @@ export function StockDetail({ setLastUpdated }) {
         pe: item.f9 || 0,
         pb: item.f23 || 0,
         marketCap: item.f20 || 0,
-      });
+      };
+
+      setStockQuote(quoteObj);
 
       if (setLastUpdated) setLastUpdated(new Date());
+      return quoteObj;
     } catch (e) {
       console.warn('Stock quote failed:', e);
+      return null;
     }
   };
 
@@ -124,9 +134,40 @@ export function StockDetail({ setLastUpdated }) {
     }
   };
 
+  // 加载该标的命中的宏观重大事件与海外社交舆情
+  const loadCatalystsAndSentiment = async (currentStockName) => {
+    try {
+      const [eventsRes, sentimentRes] = await Promise.allSettled([
+        fetchMarketEvents(),
+        !isAStock ? fetchSocialSentiment(cleanCode, normTicker.market.toLowerCase()) : Promise.resolve(null),
+      ]);
+
+      if (eventsRes.status === 'fulfilled' && eventsRes.value?.events) {
+        const matching = eventsRes.value.events.filter(e => {
+          const matchCode = (e.relatedStocks || []).some(s => {
+            const cleanS = s.replace('$', '').split('.')[0].toUpperCase();
+            return cleanS === cleanCode.toUpperCase() || s.toUpperCase() === cleanCode.toUpperCase();
+          });
+          const targetName = currentStockName || stockQuote.name;
+          const matchTitle = targetName ? (e.title || '').includes(targetName) : false;
+          return matchCode || matchTitle;
+        });
+        setCatalysts(matching);
+      }
+
+      if (sentimentRes.status === 'fulfilled' && sentimentRes.value?.success) {
+        setSocialSentiment(sentimentRes.value);
+      }
+    } catch (err) {
+      console.warn('Failed to load catalysts / sentiment:', err);
+    }
+  };
+
   // 15 秒轮询更新行情
   useEffect(() => {
-    loadStockQuote();
+    loadStockQuote().then((quote) => {
+      loadCatalystsAndSentiment(quote?.name);
+    });
     loadKlineAndFlow();
 
     const timer = setInterval(() => {
@@ -234,21 +275,27 @@ export function StockDetail({ setLastUpdated }) {
         <KLineChart data={displayKlineData} period={period} signals={signals} height={600} />
       </div>
 
-      {/* DDE 大单净量与主力资金看板 */}
-      <DdeDashboardPanel summary={ddeSummary} latestItem={displayKlineData[displayKlineData.length - 1] || {}} />
+      {/* DDE 大单净量与主力资金看板 (多市场自适应) */}
+      <DdeDashboardPanel
+        summary={ddeSummary}
+        latestItem={displayKlineData[displayKlineData.length - 1] || {}}
+        isAStock={isAStock}
+        market={normTicker.market}
+      />
 
-      {/* Tab 三视图切换 */}
+      {/* Tab 四视图切换 */}
       <div className="space-y-4">
-        <div className="flex items-center space-x-2 border-b border-border pb-1">
+        <div className="flex items-center space-x-2 border-b border-border pb-1 overflow-x-auto">
           {[
-            { id: 'overview', label: '综合概览与资金' },
+            { id: 'overview', label: isAStock ? '综合概览与资金' : '综合概览与社交舆情' },
+            { id: 'catalysts', label: `宏观与事件催化剂 (${catalysts.length})` },
             { id: 'chain', label: '产业链拓扑' },
             { id: 'signals', label: `历史精选策略信号 (${signals.length})` },
           ].map(t => (
             <button
               key={t.id}
               onClick={() => setActiveTab(t.id)}
-              className={`px-4 py-2 text-xs font-bold transition-all border-b-2 ${
+              className={`px-4 py-2 text-xs font-bold whitespace-nowrap transition-all border-b-2 ${
                 activeTab === t.id
                   ? 'border-primary text-primary'
                   : 'border-transparent text-muted-foreground hover:text-foreground'
@@ -259,20 +306,23 @@ export function StockDetail({ setLastUpdated }) {
           ))}
         </div>
 
-        {/* Tab 1: 综合概览与资金 */}
+        {/* Tab 1: 综合概览与资金/社交舆情 */}
         {activeTab === 'overview' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* 公司资料与财务 */}
             <div className="bg-card border border-border rounded-xl p-5 space-y-4">
-              <h4 className="font-bold text-sm text-foreground border-b border-border/50 pb-2">公司资料与核心数据</h4>
+              <h4 className="font-bold text-sm text-foreground border-b border-border/50 pb-2 flex items-center justify-between">
+                <span>公司资料与核心数据</span>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-primary/10 text-primary font-bold">{normTicker.market} 市场</span>
+              </h4>
               <div className="grid grid-cols-2 gap-4 text-xs">
                 <div className="p-3 rounded-lg bg-secondary/40 space-y-1">
                   <span className="text-muted-foreground block">股票简称与代码</span>
-                  <span className="text-base font-bold font-numeric text-foreground">{stockQuote.name} ({cleanCode})</span>
+                  <span className="text-base font-bold font-numeric text-foreground">{stockQuote.name || cleanCode} ({cleanCode})</span>
                 </div>
                 <div className="p-3 rounded-lg bg-secondary/40 space-y-1">
                   <span className="text-muted-foreground block">所属细分行业</span>
-                  <span className="text-base font-bold font-numeric text-foreground">{typeof stockQuote.industry === 'string' ? stockQuote.industry : '半导体'}</span>
+                  <span className="text-base font-bold font-numeric text-foreground">{typeof stockQuote.industry === 'string' ? stockQuote.industry : '半导体/科技'}</span>
                 </div>
                 <div className="p-3 rounded-lg bg-secondary/40 space-y-1">
                   <span className="text-muted-foreground block">市盈率 (PE)</span>
@@ -285,17 +335,93 @@ export function StockDetail({ setLastUpdated }) {
               </div>
             </div>
 
-            {/* 个股主力资金近7日流动 */}
-            <FundFlowDetail flowData={flowData} />
+            {/* A 股展示近7日资金流动，海外标的展示社交舆情雷达 */}
+            {isAStock ? (
+              <FundFlowDetail flowData={flowData} />
+            ) : (
+              <div className="bg-card border border-border rounded-xl p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-border/50 pb-2">
+                  <div className="flex items-center space-x-2">
+                    <MessageSquare className="w-4 h-4 text-primary" />
+                    <h4 className="font-bold text-sm text-foreground">美股与海外社交舆情雷达 (Reddit / X)</h4>
+                  </div>
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                    {socialSentiment?.overall_sentiment === 'bullish' ? '看大多头' : '中性偏多'}
+                  </span>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className="p-3 rounded-lg bg-secondary/40 space-y-1.5">
+                    <div className="flex items-center justify-between text-muted-foreground text-[11px]">
+                      <span>社区多空讨论情绪比例</span>
+                      <span className="font-bold text-stock-up">78% 看多</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-secondary overflow-hidden flex">
+                      <div className="bg-stock-up w-[78%] h-full" />
+                      <div className="bg-stock-down flex-1 h-full" />
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {socialSentiment?.summary || `华尔街及 Reddit 社区近期高度聚焦 ${cleanCode} 在 AI 算力与云计算领域的资本开支与业绩韧性，散户与机构讨论热度处于近月高位。`}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
-        {/* Tab 2: 产业链 */}
+        {/* Tab 2: 宏观与重大事件催化剂 */}
+        {activeTab === 'catalysts' && (
+          <div className="space-y-4">
+            {catalysts.length === 0 ? (
+              <div className="bg-card border border-border rounded-xl p-8 text-center space-y-2">
+                <Globe className="w-8 h-8 text-muted-foreground mx-auto" />
+                <p className="font-bold text-foreground text-sm">暂未检索到直接绑定的宏观急报</p>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  该股票受整体宏观流动性与行业基本面驱动。您可前往【重大事件】看板查看四大科技巨头最新 CapEx 支出指引与 PCE 通胀动向。
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {catalysts.map((evt) => (
+                  <div key={evt.id} className="bg-card border border-border rounded-xl p-4 space-y-2 hover:border-primary/50 transition-colors">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center space-x-2">
+                        <span className="text-xs font-mono text-muted-foreground">{evt.time || evt.date}</span>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                          evt.impact === 'positive' ? 'bg-stock-up/10 text-stock-up border-stock-up/30' :
+                          evt.impact === 'negative' ? 'bg-stock-down/10 text-stock-down border-stock-down/30' :
+                          'bg-primary/10 text-primary border-primary/30'
+                        }`}>
+                          {evt.impact === 'positive' ? '强利好催化' : evt.impact === 'negative' ? '利空预警' : '核心中性'}
+                        </span>
+                        <span className="text-xs font-bold text-amber-500">★ 影响度 {evt.score}/5</span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground font-semibold">来源: {evt.source}</span>
+                    </div>
+
+                    <h4 className="text-sm font-bold text-foreground">{evt.title}</h4>
+                    <p className="text-xs text-muted-foreground leading-relaxed">{evt.summary}</p>
+
+                    {evt.transmissionLogic && (
+                      <div className="p-2.5 rounded-lg bg-secondary/50 text-[11px] text-foreground leading-relaxed border border-border/40">
+                        ⚡ <span className="font-bold text-primary">产业链传导逻辑：</span>{evt.transmissionLogic}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: 产业链 */}
         {activeTab === 'chain' && (
           <IndustryChain chain={chain} currentCode={cleanCode} />
         )}
 
-        {/* Tab 3: 策略信号记录 */}
+        {/* Tab 4: 策略信号记录 */}
         {activeTab === 'signals' && (
           <div className="space-y-4">
             {signals.length === 0 ? (

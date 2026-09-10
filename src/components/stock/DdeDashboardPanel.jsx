@@ -1,7 +1,26 @@
 import React from 'react';
-import { Flame, TrendingUp, RefreshCw, AlertTriangle, ShieldCheck } from 'lucide-react';
+import { Flame, TrendingUp, RefreshCw, AlertTriangle, ShieldCheck, Globe } from 'lucide-react';
 
-export function DdeDashboardPanel({ summary = {}, latestItem = {} }) {
+export function DdeDashboardPanel({ summary = {}, latestItem = {}, isAStock = true, market = 'SH' }) {
+  if (!isAStock) {
+    return (
+      <div className="bg-card border border-border rounded-xl p-4 space-y-3 shadow-sm">
+        <div className="flex items-center justify-between border-b border-border/50 pb-2.5">
+          <div className="flex items-center space-x-2">
+            <Globe className="w-4 h-4 text-primary" />
+            <span className="font-bold text-sm text-foreground">海外资产多维评估 ({market} 市场)</span>
+          </div>
+          <span className="text-xs px-2.5 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 font-semibold">
+            海外实时行情已接入
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          当前标的为 {market} 市场资产。海外市场无国内 A 股特色的分笔大单 DDE 指标，系统已为您自动切换为【美股社交舆情雷达】与【宏观事件催化剂】进行全面基本面及资金情绪多维评估。
+        </p>
+      </div>
+    );
+  }
+
   const safeSummary = summary || {};
   const safeLatest = latestItem || {};
 

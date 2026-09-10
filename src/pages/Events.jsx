@@ -2,10 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { 
   Globe, Cpu, Calendar, TrendingUp, Filter, RefreshCw, 
   Zap, ArrowUpRight, ArrowDownRight, Layers, ExternalLink, Flame,
-  Plus, Pencil, Trash2, ShieldCheck, AlertTriangle
+  Plus, Pencil, Trash2, ShieldCheck, AlertTriangle, Check
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend, CartesianGrid } from 'recharts';
 import { fetchMarketEvents, addEvent, updateEvent, deleteEvent } from '../services/api';
+import { parseTicker } from '../utils/ticker';
+import { useWatchlist } from '../hooks/useWatchlist';
 import { PceTrackerPanel } from '../components/events/PceTrackerPanel';
 import { FedWatchProbabilityPanel } from '../components/events/FedWatchProbabilityPanel';
 import { KrxForeignFlowTracker } from '../components/events/KrxForeignFlowTracker';
@@ -23,6 +26,8 @@ const PAGE_TABS = [
 ];
 
 export function Events() {
+  const navigate = useNavigate();
+  const { items: watchlistItems, addStock } = useWatchlist();
   const [data, setData] = useState({ events: [], annualCapExData: [], pceData: [], fedWatchData: null, calendar: [] });
   const [loading, setLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState('all');
@@ -255,33 +260,51 @@ export function Events() {
 
             {/* 四大巨头权威明细卡片 */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-2">
-              {(data.annualCapExData || []).map((item) => (
-                <div key={item.symbol} className="rounded-xl bg-secondary/50 p-4 border border-border/60 hover:border-primary/40 transition-colors space-y-3">
-                  <div className="flex items-center justify-between border-b border-border/40 pb-2">
-                    <span className="font-bold text-sm text-foreground">{item.company}</span>
-                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-primary/10 text-primary border border-primary/20">
-                      ${item.symbol}
-                    </span>
-                  </div>
-
-                  <div className="space-y-1 text-xs">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">2026年最新指引:</span>
-                      <span className="font-bold text-emerald-400">{item.guidance_2026}</span>
+              {(data.annualCapExData || []).map((item) => {
+                const isWatch = watchlistItems.some(w => w.symbol === item.symbol);
+                return (
+                  <div 
+                    key={item.symbol} 
+                    className="rounded-xl bg-secondary/50 p-4 border border-border/60 hover:border-primary/50 transition-all space-y-3 group cursor-pointer"
+                    onClick={() => navigate(`/stock/${item.symbol}`)}
+                  >
+                    <div className="flex items-center justify-between border-b border-border/40 pb-2">
+                      <span className="font-bold text-sm text-foreground group-hover:text-primary transition-colors">{item.company}</span>
+                      <div className="flex items-center space-x-1.5" onClick={(e) => e.stopPropagation()}>
+                        <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-primary/10 text-primary border border-primary/20">
+                          ${item.symbol}
+                        </span>
+                        {!isWatch && (
+                          <button
+                            onClick={() => addStock({ symbol: item.symbol, name: item.company.split(' ')[0] })}
+                            className="p-1 rounded bg-secondary hover:bg-primary/20 text-muted-foreground hover:text-primary transition-colors text-[10px]"
+                            title="加入自选"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">2027年展望/预测:</span>
-                      <span className="font-bold text-foreground">{item.forecast_2027}</span>
-                    </div>
-                  </div>
 
-                  {item.accountingNote && (
-                    <p className="text-[11px] text-muted-foreground/80 leading-relaxed bg-background/50 p-2 rounded-lg border border-border/40">
-                      📌 <span className="font-semibold text-foreground">核心说明：</span>{item.accountingNote}
-                    </p>
-                  )}
-                </div>
-              ))}
+                    <div className="space-y-1 text-xs">
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">2026年最新指引:</span>
+                        <span className="font-bold text-emerald-400">{item.guidance_2026}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-muted-foreground">2027年展望/预测:</span>
+                        <span className="font-bold text-foreground">{item.forecast_2027}</span>
+                      </div>
+                    </div>
+
+                    {item.accountingNote && (
+                      <p className="text-[11px] text-muted-foreground/80 leading-relaxed bg-background/50 p-2 rounded-lg border border-border/40">
+                        📌 <span className="font-semibold text-foreground">核心说明：</span>{item.accountingNote}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -422,18 +445,45 @@ export function Events() {
                           {evt.summary}
                         </p>
 
-                        {/* 关联标的 Tag */}
+                        {/* 关联标的 Tag (支持点击直达个股 & 一键加自选) */}
                         {evt.relatedStocks && evt.relatedStocks.length > 0 && (
-                          <div className="flex items-center space-x-2 pt-1">
-                            <span className="text-[11px] text-muted-foreground">关联标的:</span>
-                            {evt.relatedStocks.map((stock) => (
-                              <span
-                                key={stock}
-                                className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-secondary/80 text-foreground border border-border/60"
-                              >
-                                ${stock}
-                              </span>
-                            ))}
+                          <div className="flex items-center flex-wrap gap-1.5 pt-1">
+                            <span className="text-[11px] text-muted-foreground mr-1">关联标的:</span>
+                            {evt.relatedStocks.map((stock) => {
+                              const norm = parseTicker(stock);
+                              const cleanSymbol = norm.symbol || stock;
+                              const isWatch = watchlistItems.some(w => w.symbol === cleanSymbol);
+
+                              return (
+                                <div
+                                  key={stock}
+                                  className="inline-flex items-center space-x-1 px-2 py-0.5 rounded text-[11px] font-mono font-semibold bg-secondary hover:bg-primary/15 border border-border/80 transition-all group/stock cursor-pointer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    navigate(`/stock/${cleanSymbol}`);
+                                  }}
+                                  title={`查看 ${cleanSymbol} 详情`}
+                                >
+                                  <span className="text-foreground group-hover/stock:text-primary transition-colors">
+                                    ${cleanSymbol}
+                                  </span>
+                                  {isWatch ? (
+                                    <Check className="w-2.5 h-2.5 text-emerald-500 ml-0.5" title="已在自选股中" />
+                                  ) : (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        addStock({ symbol: cleanSymbol, name: cleanSymbol, secid: norm.eastmoneySecId });
+                                      }}
+                                      className="p-0.5 rounded hover:bg-primary/20 text-muted-foreground hover:text-primary transition-colors"
+                                      title="加入自选股"
+                                    >
+                                      <Plus className="w-2.5 h-2.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>

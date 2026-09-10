@@ -96,14 +96,16 @@ export function calculateDDZ(superLargeNet = 0, largeNet = 0, totalTurnover = 0)
 }
 
 /**
- * 主力控盘状态评级算法 (5-tier Control Rating)
+ * 主力控盘状态评级算法 (5-tier Control Rating - 多日滑动加权平滑版)
  * 评级包含: '高度控盘' | '主力建仓' | '震荡洗盘' | '主力出货' | '中性'
  * @param {Object} metrics
- * @param {number} metrics.ddx - DDX 净量
- * @param {number} metrics.mainNetRatio - 主力净占比 (%)
+ * @param {number} metrics.ddx - 当日 DDX 净量
+ * @param {number} metrics.mainNetRatio - 当日主力净占比 (%)
  * @param {number} metrics.changePct - 当日涨跌幅 (%)
  * @param {number} metrics.continuousRedDays - 连续飘红天数
+ * @param {number} [metrics.ddx3d] - 3日累计 DDX
  * @param {number} [metrics.ddx5d] - 5日累计 DDX
+ * @param {number} [metrics.redDays10d] - 10日内飘红天数
  * @returns {'高度控盘' | '主力建仓' | '震荡洗盘' | '主力出货' | '中性'}
  */
 export function calculateControlRating({
@@ -111,31 +113,35 @@ export function calculateControlRating({
   mainNetRatio = 0,
   changePct = 0,
   continuousRedDays = 0,
+  ddx3d = 0,
   ddx5d = 0,
+  redDays10d = 0,
 }) {
   const d = Number(ddx) || 0;
   const ratio = Number(mainNetRatio) || 0;
   const chg = Number(changePct) || 0;
   const redDays = Number(continuousRedDays) || 0;
-  const d5 = Number(ddx5d) || 0;
+  const d3 = Number(ddx3d) || (d * 1.8);
+  const d5 = Number(ddx5d) || (d * 2.5);
+  const red10 = Number(redDays10d) || (redDays >= 3 ? 6 : redDays);
 
-  // 1. 震荡洗盘 (主力大单净买入/DDX飘红，但股价下挫)
-  if (d > 0 && chg < -0.5) {
+  // 1. 震荡洗盘 (主力中短期持续大单净买入或当日逆势加仓，但股价受压下跌)
+  if ((d > 0.1 || d3 > 0.5) && chg < -0.4) {
     return '震荡洗盘';
   }
 
-  // 2. 高度控盘 (连红>=3天且主力净占比>10% 或 5日累计DDX>3.0%)
-  if ((redDays >= 3 && ratio > 10.0) || d5 > 3.0) {
+  // 2. 高度控盘 (连续飘红>=3天且主力净占比稳定正向，或5日累计DDX突破2.0%且10日飘红过半)
+  if ((redDays >= 3 && ratio > 3.0) || (d5 > 2.0 && red10 >= 6) || (d3 > 1.5 && redDays >= 2)) {
     return '高度控盘';
   }
 
-  // 3. 主力建仓 (单日大单大幅净流入且股价平稳/上升)
-  if (d > 0.5 && ratio > 5.0 && chg >= -0.5) {
+  // 3. 主力建仓 (单日或近3日大单大幅净流入，股价稳健蓄势)
+  if ((d > 0.3 && ratio > 3.0 && chg >= -0.4) || (d3 > 0.8 && d > 0 && chg > -1.0)) {
     return '主力建仓';
   }
 
-  // 4. 主力出货 (大单显著净流出)
-  if (d < -0.5 && ratio < -5.0) {
+  // 4. 主力出货 (5日累计持续大单净流出，或单日巨量大单出逃)
+  if (d5 < -1.8 || (d < -0.4 && ratio < -4.0) || (d3 < -1.0 && chg < -1.5)) {
     return '主力出货';
   }
 
@@ -221,7 +227,9 @@ export function calculateDdeSeries(dailyRecords) {
       mainNetRatio: mainRatio,
       changePct,
       continuousRedDays: continuousRedCount,
+      ddx3d,
       ddx5d,
+      redDays10d,
     });
 
     results.push({

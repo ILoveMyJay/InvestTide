@@ -1,5 +1,5 @@
 // functions/api/kline.ts
-// K 线走势多源 Fallback Edge API (EastMoney -> Yahoo Finance Chart API -> Free Fallback)
+// K 线走势多源高可用 Edge API (EastMoney -> Sina/Tencent A股高可用 -> Yahoo Finance 海外降级)
 import { parseTicker } from '../../src/utils/ticker.js';
 
 export const onRequestGet: PagesFunction = async ({ request }) => {
@@ -11,8 +11,9 @@ export const onRequestGet: PagesFunction = async ({ request }) => {
   const klt = url.searchParams.get('klt') || '101'; // 101: 日K, 102: 周K, 103: 月K
   const lmt = url.searchParams.get('lmt') || '300';
   const ut = 'fa5fd1943c7b386f172d6893dbfba10b';
+  const isAStock = ['SH', 'SZ', 'BJ'].includes(norm.market);
 
-  // 1. 尝试 EastMoney API
+  // 1. 优先尝试主数据源：EastMoney Push API
   try {
     const fields1 = 'f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13';
     const fields2 = 'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61';
@@ -27,18 +28,77 @@ export const onRequestGet: PagesFunction = async ({ request }) => {
 
     if (res.ok) {
       const data = await res.json() as any;
-      if (data?.data?.klines && Array.isArray(data.data.klines) && data.data.klines.length > 0) {
+      if (data?.data?.klines && Array.isArray(data.data.klines) && data.data.klines.length > 5) {
         return Response.json(data, {
           headers: { 'Cache-Control': 'max-age=30', 'Access-Control-Allow-Origin': '*' },
         });
       }
     }
-    console.warn('[Kline Edge] EastMoney API non-200 or empty klines, trying Yahoo Chart Fallback...');
+    console.warn('[Kline Edge] EastMoney API non-200 or insufficient klines, trying secondary sources...');
   } catch (err: any) {
     console.warn('[Kline Edge] EastMoney fetch failed:', err.message);
   }
 
-  // 2. 次级降级数据源：Yahoo Finance Chart API
+  // 2. A 股 / 国内指数次级高可用数据源：新浪财经 K 线 API (海外节点极速免封锁，完美支持创业板指、科创50等)
+  if (isAStock) {
+    try {
+      const sinaPrefix = norm.market === 'SH' ? 'sh' : 'sz';
+      const sinaSymbol = `${sinaPrefix}${cleanCode}`;
+      const sinaScale = klt === '102' ? '1200' : (klt === '103' ? '4800' : '240');
+      const sinaUrl = `https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_kline=/CN_MarketDataService.getKLineData?symbol=${sinaSymbol}&scale=${sinaScale}&ma=no&datalen=${lmt}`;
+
+      const sRes = await fetch(sinaUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Referer': 'https://finance.sina.com.cn/',
+        },
+      });
+
+      if (sRes.ok) {
+        const text = await sRes.text();
+        const match = text.match(/\((.*)\)/);
+        if (match) {
+          const rawArr = JSON.parse(match[1]);
+          if (Array.isArray(rawArr) && rawArr.length > 5) {
+            const klinesStrArray: string[] = [];
+            for (let i = 0; i < rawArr.length; i++) {
+              const item = rawArr[i];
+              const dateStr = item.day;
+              const open = parseFloat(item.open).toFixed(2);
+              const high = parseFloat(item.high).toFixed(2);
+              const low = parseFloat(item.low).toFixed(2);
+              const close = parseFloat(item.close).toFixed(2);
+              const volume = parseFloat(item.volume) || 0;
+              const amount = (volume * parseFloat(item.close)).toFixed(0);
+
+              const prevClose = i > 0 ? parseFloat(rawArr[i - 1].close) : parseFloat(item.open);
+              const changePct = prevClose > 0 ? (((parseFloat(item.close) - prevClose) / prevClose) * 100).toFixed(2) : '0.00';
+              const changeAmt = (parseFloat(item.close) - prevClose).toFixed(2);
+
+              klinesStrArray.push(`${dateStr},${open},${close},${high},${low},${volume},${amount},0.00,${changePct},${changeAmt},0.00`);
+            }
+
+            return Response.json({
+              rc: 0,
+              source: 'sina_fallback',
+              data: {
+                code: cleanCode,
+                market: norm.market === 'SH' ? 1 : 0,
+                name: cleanCode,
+                klines: klinesStrArray,
+              },
+            }, {
+              headers: { 'Cache-Control': 'max-age=30', 'Access-Control-Allow-Origin': '*' },
+            });
+          }
+        }
+      }
+    } catch (sinaErr: any) {
+      console.warn('[Kline Edge] Sina KLine fallback failed:', sinaErr.message);
+    }
+  }
+
+  // 3. 海外标的 / ETF 降级数据源：Yahoo Finance Chart API
   try {
     const yahooSymbol = norm.yahooSymbol;
     const range = klt === '102' ? '2y' : (klt === '103' ? '5y' : '1y');
@@ -47,14 +107,14 @@ export const onRequestGet: PagesFunction = async ({ request }) => {
 
     const yRes = await fetch(yChartUrl, {
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
       },
     });
 
     if (yRes.ok) {
       const yData = await yRes.json() as any;
       const result = yData?.chart?.result?.[0];
-      if (result && result.timestamp && result.indicators?.quote?.[0]) {
+      if (result && Array.isArray(result.timestamp) && result.timestamp.length >= 5 && result.indicators?.quote?.[0]) {
         const timestamps = result.timestamp;
         const quote = result.indicators.quote[0];
         const klinesStrArray: string[] = [];
@@ -82,36 +142,32 @@ export const onRequestGet: PagesFunction = async ({ request }) => {
           const changeAmt = changeAmtNum.toFixed(2);
           const turnoverRate = '0.00';
 
-          // 东财 klines 数据格式："时间,开盘,收盘,最高,最低,成交量,成交额,振幅,涨跌幅,涨跌额,换手率"
           klinesStrArray.push(`${dateStr},${open},${close},${high},${low},${volume},${amount},0.00,${changePct},${changeAmt},${turnoverRate}`);
         }
 
-        return Response.json({
-          rc: 0,
-          source: 'yahoo_fallback',
-          data: {
-            code: cleanCode,
-            market: 1,
-            name: result.meta?.shortName || cleanCode,
-            klines: klinesStrArray
-          }
-        }, { headers: { 'Cache-Control': 'max-age=30', 'Access-Control-Allow-Origin': '*' } });
+        if (klinesStrArray.length > 5) {
+          return Response.json({
+            rc: 0,
+            source: 'yahoo_fallback',
+            data: {
+              code: cleanCode,
+              market: 1,
+              name: result.meta?.shortName || cleanCode,
+              klines: klinesStrArray,
+            },
+          }, { headers: { 'Cache-Control': 'max-age=30', 'Access-Control-Allow-Origin': '*' } });
+        }
       }
     }
   } catch (yErr: any) {
     console.warn('[Kline Edge] Yahoo Chart Fallback failed:', yErr.message);
   }
 
-  // 3. 终极优雅降级 (无报错空 K线)
+  // 4. 终极优雅降级 (无报错空 K线)
   return Response.json({
     rc: 0,
     source: 'empty_fallback',
     fallback: true,
-    data: { code: cleanCode, klines: [] }
+    data: { code: cleanCode, klines: [] },
   }, { headers: { 'Cache-Control': 'max-age=30', 'Access-Control-Allow-Origin': '*' } });
 };
-
-function convertSecidToYahooSymbol(secid: string): string {
-  if (!secid) return '';
-  return parseTicker(secid).yahooSymbol;
-}

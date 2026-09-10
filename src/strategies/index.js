@@ -17,7 +17,7 @@ export const STRATEGIES_META = [
   { id: 'DUAL_MA', name: '双均线交叉', desc: '5日与20日移动平均线交叉趋势' },
 ];
 
-export function runAllStrategies(klineData) {
+export function runAllStrategies(klineData, daysWindow = 30) {
   if (!klineData || klineData.length < 20) return [];
 
   const macdSignals = detectMACDSignals(klineData);
@@ -86,11 +86,12 @@ export function runAllStrategies(klineData) {
   // 重新按日期由新到旧排序展示
   all.sort((a, b) => b.index - a.index);
 
-  // 仅保留最近 1 个月 (30 天) 内触发的精选策略信号
-  const oneMonthAgoMs = Date.now() - 30 * 24 * 3600 * 1000;
+  // 仅保留指定时间窗口 (默认 30 天) 内触发的精选策略信号
+  const windowDays = typeof daysWindow === 'number' ? daysWindow : 30;
+  const cutoffMs = Date.now() - windowDays * 24 * 3600 * 1000;
   const recentSignals = all.filter(s => {
     const ts = s.date ? new Date(s.date).getTime() : 0;
-    return ts >= oneMonthAgoMs;
+    return ts >= cutoffMs;
   });
 
   return recentSignals;

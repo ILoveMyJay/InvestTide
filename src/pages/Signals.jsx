@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { STRATEGIES_META, runAllStrategies } from '../strategies';
 import { parseKlines } from '../services/eastmoney';
 import { fetchWithRetry } from '../services/api';
@@ -6,22 +7,41 @@ import { useWatchlist } from '../hooks/useWatchlist';
 import { getSecId } from '../utils/constants';
 import { SignalCard } from '../components/signals/SignalCard';
 import { StrategyInfo } from '../components/signals/StrategyInfo';
-import { Zap, ShieldCheck, RefreshCw } from 'lucide-react';
+import { Zap, ShieldCheck, RefreshCw, Layers, Calendar, PlusCircle, ArrowRight } from 'lucide-react';
 
 export function Signals() {
+  const navigate = useNavigate();
   const [activeStrategy, setActiveStrategy] = useState('ALL');
+  const [selectedGroup, setSelectedGroup] = useState('全部');
+  const [timeWindow, setTimeWindow] = useState(30); // 15, 30, 60 天
   const [signals, setSignals] = useState([]);
   const [loading, setLoading] = useState(true);
   const { items: watchlistItems } = useWatchlist();
 
-  // 100% 基于用户自选股列表拉取真实 K 线进行策略扫描
+  // 提取用户现有的所有自选分组
+  const groups = useMemo(() => {
+    const set = new Set(['全部']);
+    (watchlistItems || []).forEach(item => {
+      if (item.group_name) set.add(item.group_name);
+    });
+    return Array.from(set);
+  }, [watchlistItems]);
+
+  // 根据选中分组筛选待扫描的股票
+  const targetWatchlist = useMemo(() => {
+    if (!watchlistItems || watchlistItems.length === 0) return [];
+    if (selectedGroup === '全部') return watchlistItems;
+    return watchlistItems.filter(item => (item.group_name || '全部') === selectedGroup);
+  }, [watchlistItems, selectedGroup]);
+
+  // 100% 基于用户关注的股票列表拉取真实 K 线进行策略扫描
   const computeSignals = async () => {
     setLoading(true);
     let allDetected = [];
 
-    // 若自选股为空，兜底采样热门龙头股；若有自选股，100% 扫描用户自选股！
-    const stocksToScan = (watchlistItems && watchlistItems.length > 0)
-      ? watchlistItems.map(item => ({
+    // 若自选股为空，兜底采样核心龙头股；若有自选股，100% 扫描用户选定的自选股！
+    const stocksToScan = targetWatchlist.length > 0
+      ? targetWatchlist.map(item => ({
           code: item.symbol,
           name: item.name || item.symbol,
           secid: item.secid || getSecId(item.symbol),
@@ -40,8 +60,8 @@ export function Signals() {
         batch.map(async (stock) => {
           try {
             const [kRes, ddeRes] = await Promise.allSettled([
-              fetchWithRetry(`/api/kline?secid=${stock.secid}&klt=101&lmt=120`),
-              fetchWithRetry(`/api/dde?code=${stock.code}&days=120`),
+              fetchWithRetry(`/api/kline?secid=${stock.secid}&klt=101&lmt=150`),
+              fetchWithRetry(`/api/dde?code=${stock.code}&days=150`),
             ]);
 
             let klines = [];
@@ -76,7 +96,7 @@ export function Signals() {
                 });
               }
 
-              const detected = runAllStrategies(klines);
+              const detected = runAllStrategies(klines, timeWindow);
               return detected.map(sig => ({
                 ...sig,
                 stockName: stock.name,
@@ -109,7 +129,7 @@ export function Signals() {
 
   useEffect(() => {
     computeSignals();
-  }, [watchlistItems]);
+  }, [watchlistItems, selectedGroup, timeWindow]);
 
   const filteredSignals = signals.filter(sig => {
     if (activeStrategy === 'ALL') return true;
@@ -121,34 +141,37 @@ export function Signals() {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      {/* 页头统计与信息 */}
+      {/* 1. 页头统计与控制中心 */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-card border border-border rounded-xl p-5 shadow-sm">
         <div>
           <div className="flex items-center space-x-2">
             <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
               <Zap className="w-5 h-5" />
             </div>
-            <h2 className="text-lg font-bold text-foreground">自选股策略信号扫描系统</h2>
+            <h2 className="text-lg font-bold text-foreground">自选股策略信号雷达系统</h2>
+            <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-primary/15 text-primary border border-primary/20">
+              已对准关注池 ({targetWatchlist.length} 只)
+            </span>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            仅精准扫描您【自选股】列表中股票的近 30 天实时策略信号（100% 东方财富 Live API）。
+            专注扫描您所关注自选股的实时买卖临界点（包含 DDE 连续飘红、神奇九转 TD9、黄金坑反弹等经典策略）。
           </p>
         </div>
 
-        {/* 信号统计徽章与手动重新扫描按钮 */}
-        <div className="flex items-center space-x-4">
-          <div className="px-4 py-2 rounded-xl bg-stock-up/10 border border-stock-up/20 text-center">
-            <span className="text-[11px] text-muted-foreground block font-medium">看涨/买入信号</span>
-            <span className="text-lg font-bold font-numeric text-stock-up">{buyCount} 个</span>
+        {/* 信号统计徽章与控制 */}
+        <div className="flex items-center space-x-3">
+          <div className="px-3.5 py-1.5 rounded-xl bg-stock-up/10 border border-stock-up/20 text-center">
+            <span className="text-[10px] text-muted-foreground block font-medium">看涨/买入信号</span>
+            <span className="text-base font-bold font-numeric text-stock-up">{buyCount} 个</span>
           </div>
-          <div className="px-4 py-2 rounded-xl bg-stock-down/10 border border-stock-down/20 text-center">
-            <span className="text-[11px] text-muted-foreground block font-medium">看跌/卖出信号</span>
-            <span className="text-lg font-bold font-numeric text-stock-down">{sellCount} 个</span>
+          <div className="px-3.5 py-1.5 rounded-xl bg-stock-down/10 border border-stock-down/20 text-center">
+            <span className="text-[10px] text-muted-foreground block font-medium">避险/卖出信号</span>
+            <span className="text-base font-bold font-numeric text-stock-down">{sellCount} 个</span>
           </div>
           <button
             onClick={computeSignals}
             disabled={loading}
-            className="p-2 rounded-xl bg-secondary border border-border hover:bg-secondary/80 text-foreground transition-all"
+            className="p-2.5 rounded-xl bg-secondary border border-border hover:bg-secondary/80 text-foreground transition-all"
             title="重新扫描自选股策略信号"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -156,8 +179,61 @@ export function Signals() {
         </div>
       </div>
 
-      {/* 策略筛选器 Tab */}
-      <div className="flex items-center space-x-2 overflow-x-auto pb-2 scrollbar-none">
+      {/* 2. 筛选控制栏：自选分组 + 时间窗口 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-card/60 border border-border/80 rounded-xl p-3">
+        {/* 自选分组筛选 */}
+        <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1 text-xs text-muted-foreground font-semibold mr-1">
+            <Layers className="w-3.5 h-3.5" />
+            <span>自选分组:</span>
+          </div>
+          <div className="flex items-center space-x-1">
+            {groups.map(grp => (
+              <button
+                key={grp}
+                onClick={() => setSelectedGroup(grp)}
+                className={`px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  selectedGroup === grp
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground bg-secondary/50'
+                }`}
+              >
+                {grp}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* 扫描周期选择 */}
+        <div className="flex items-center space-x-2">
+          <div className="flex items-center space-x-1 text-xs text-muted-foreground font-semibold mr-1">
+            <Calendar className="w-3.5 h-3.5" />
+            <span>信号跨度:</span>
+          </div>
+          <div className="flex items-center space-x-1 bg-secondary/80 p-0.5 rounded-lg">
+            {[
+              { days: 15, label: '近 15 天' },
+              { days: 30, label: '近 30 天' },
+              { days: 60, label: '近 60 天' },
+            ].map(w => (
+              <button
+                key={w.days}
+                onClick={() => setTimeWindow(w.days)}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-all ${
+                  timeWindow === w.days
+                    ? 'bg-card text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {w.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. 策略类型筛选器 Tab */}
+      <div className="flex items-center space-x-2 overflow-x-auto pb-1 scrollbar-none">
         {STRATEGIES_META.map(st => (
           <button
             key={st.id}
@@ -173,17 +249,43 @@ export function Signals() {
         ))}
       </div>
 
-      {/* 信号卡片列表 */}
+      {/* 4. 信号卡片列表与空状态 */}
       {loading ? (
-        <div className="p-12 text-center text-xs text-muted-foreground space-y-2">
-          <div className="animate-spin w-6 h-6 border-2 border-primary border-t-transparent rounded-full mx-auto" />
-          <p>正在扫描您自选股列表中的股票信号...</p>
+        <div className="p-12 text-center text-xs text-muted-foreground space-y-3 bg-card border border-border rounded-xl">
+          <div className="animate-spin w-7 h-7 border-2 border-primary border-t-transparent rounded-full mx-auto" />
+          <p className="font-semibold text-foreground">正在深度扫描您关注的 {targetWatchlist.length} 只股票策略信号...</p>
+          <p className="text-[11px] text-muted-foreground">严格计算日线形态与 DDE 资金流，请稍候</p>
         </div>
       ) : filteredSignals.length === 0 ? (
-        <div className="p-12 text-center bg-card border border-border rounded-xl space-y-2">
-          <ShieldCheck className="w-8 h-8 text-muted-foreground mx-auto" />
-          <p className="font-semibold text-foreground text-sm">近 30 天内暂无触发的策略信号</p>
-          <p className="text-xs text-muted-foreground">当前自选股分类下近一个月未触发该技术策略的买卖临界点。</p>
+        <div className="p-10 text-center bg-card border border-border rounded-xl space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-secondary/80 flex items-center justify-center mx-auto text-muted-foreground">
+            <ShieldCheck className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <p className="font-bold text-foreground text-sm">
+              近 {timeWindow} 天内，选定自选股暂无触发「{STRATEGIES_META.find(s => s.id === activeStrategy)?.name || '当前策略'}」的临界点
+            </p>
+            <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
+              您当前【{selectedGroup}】分组中共有 {targetWatchlist.length} 只股票处于平稳震荡或蓄势状态。您可以添加更多关注标的，或切换时间跨度至“近 60 天”查看历史关键转折点。
+            </p>
+          </div>
+
+          <div className="flex items-center justify-center space-x-3 pt-2">
+            <button
+              onClick={() => setTimeWindow(60)}
+              className="px-4 py-2 rounded-xl bg-secondary text-xs font-semibold text-foreground hover:bg-secondary/80 transition-colors"
+            >
+              扩大至近 60 天查看
+            </button>
+            <button
+              onClick={() => navigate('/watchlist')}
+              className="flex items-center px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 transition-all shadow-sm"
+            >
+              <PlusCircle className="w-3.5 h-3.5 mr-1.5" />
+              管理自选股
+              <ArrowRight className="w-3.5 h-3.5 ml-1" />
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -193,7 +295,7 @@ export function Signals() {
         </div>
       )}
 
-      {/* 底部策略原理说明卡 */}
+      {/* 5. 底部策略原理说明卡 */}
       <StrategyInfo />
     </div>
   );

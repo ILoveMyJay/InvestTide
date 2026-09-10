@@ -28,24 +28,28 @@ export default function App() {
     fetch('/api/logout', { method: 'POST' }).catch(() => {});
   };
 
-  if (!user) {
-    return <Login onSuccess={handleLoginSuccess} />;
-  }
-
   return (
     <BrowserRouter>
-      <Layout user={user} onLogout={handleLogout} lastUpdated={lastUpdated}>
-        <ErrorBoundary>
-          <Routes>
-            <Route path="/" element={<MarketOverview setLastUpdated={setLastUpdated} />} />
-            <Route path="/events" element={<Events />} />
-            <Route path="/watchlist" element={<Watchlist />} />
-            <Route path="/signals" element={<Signals />} />
-            <Route path="/stock/:code" element={<StockDetail />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
-        </ErrorBoundary>
-      </Layout>
+      <Routes>
+        <Route path="/login" element={<Login onSuccess={handleLoginSuccess} />} />
+        <Route
+          path="/*"
+          element={
+            <Layout user={user} onLogout={handleLogout} lastUpdated={lastUpdated}>
+              <ErrorBoundary>
+                <Routes>
+                  <Route path="/" element={<MarketOverview setLastUpdated={setLastUpdated} />} />
+                  <Route path="/events" element={<Events />} />
+                  <Route path="/watchlist" element={<Watchlist />} />
+                  <Route path="/signals" element={<Signals />} />
+                  <Route path="/stock/:code" element={<StockDetail />} />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </ErrorBoundary>
+            </Layout>
+          }
+        />
+      </Routes>
     </BrowserRouter>
   );
 }
