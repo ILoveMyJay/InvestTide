@@ -11,7 +11,7 @@ import { StockDetail } from './pages/StockDetail';
 
 export default function App() {
   const [user, setUser] = useState(() => {
-    const saved = localStorage.getItem('stockscope_user');
+    const saved = localStorage.getItem('investtide_user') || localStorage.getItem('tidesight_user') || localStorage.getItem('stockscope_user');
     return saved ? JSON.parse(saved) : null;
   });
 
@@ -19,11 +19,13 @@ export default function App() {
 
   const handleLoginSuccess = (userData) => {
     setUser(userData);
-    localStorage.setItem('stockscope_user', JSON.stringify(userData));
+    localStorage.setItem('investtide_user', JSON.stringify(userData));
   };
 
   const handleLogout = () => {
     setUser(null);
+    localStorage.removeItem('investtide_user');
+    localStorage.removeItem('tidesight_user');
     localStorage.removeItem('stockscope_user');
     fetch('/api/logout', { method: 'POST' }).catch(() => {});
   };

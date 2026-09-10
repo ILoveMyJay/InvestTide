@@ -42,7 +42,7 @@ export function Login({ onSuccess }) {
           <div className="w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mx-auto text-primary">
             <TrendingUp className="w-6 h-6 stroke-[2.5]" />
           </div>
-          <h2 className="text-xl font-bold text-foreground tracking-tight">StockScope 登录</h2>
+          <h2 className="text-xl font-bold text-foreground tracking-tight">InvestTide 观潮 登录</h2>
           <p className="text-xs text-muted-foreground">管理员身份认证 (默认: admin / admin123)</p>
         </div>
 

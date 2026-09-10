@@ -23,8 +23,11 @@ export function Sidebar({ user, onLogout }) {
             <TrendingUp className="w-5 h-5 stroke-[2.5]" />
           </div>
           <div>
-            <h1 className="font-bold text-lg tracking-tight text-foreground">StockScope</h1>
-            <p className="text-[10px] text-muted-foreground uppercase tracking-widest">Personal Analytics</p>
+            <h1 className="font-bold text-lg tracking-tight text-foreground flex items-center gap-1.5">
+              <span>InvestTide</span>
+              <span className="text-xs px-1.5 py-0.2 rounded bg-primary/10 text-primary font-normal">观潮</span>
+            </h1>
+            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Macro & Quant Terminal</p>
           </div>
         </div>
 

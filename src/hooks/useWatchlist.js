@@ -12,7 +12,7 @@ const DEFAULT_WATCHLIST = [
 export function useWatchlist() {
   const [items, setItems] = useState(() => {
     try {
-      const saved = localStorage.getItem('stockscope_watchlist');
+      const saved = localStorage.getItem('investtide_watchlist') || localStorage.getItem('tidesight_watchlist') || localStorage.getItem('stockscope_watchlist');
       return saved ? JSON.parse(saved) : DEFAULT_WATCHLIST;
     } catch {
       return DEFAULT_WATCHLIST;
@@ -29,7 +29,7 @@ export function useWatchlist() {
         const json = await res.json();
         if (json.items && Array.isArray(json.items) && json.items.length > 0) {
           setItems(json.items);
-          localStorage.setItem('stockscope_watchlist', JSON.stringify(json.items));
+          localStorage.setItem('investtide_watchlist', JSON.stringify(json.items));
         }
       }
     } catch (e) {
@@ -54,7 +54,7 @@ export function useWatchlist() {
 
     const next = [newItem, ...items.filter(i => i.symbol !== newItem.symbol)];
     setItems(next);
-    localStorage.setItem('stockscope_watchlist', JSON.stringify(next));
+    localStorage.setItem('investtide_watchlist', JSON.stringify(next));
 
     try {
       await fetch('/api/watchlist', {
@@ -70,7 +70,7 @@ export function useWatchlist() {
   const removeStock = async (symbol) => {
     const next = items.filter(i => i.symbol !== symbol);
     setItems(next);
-    localStorage.setItem('stockscope_watchlist', JSON.stringify(next));
+    localStorage.setItem('investtide_watchlist', JSON.stringify(next));
 
     try {
       await fetch(`/api/watchlist?symbol=${symbol}`, { method: 'DELETE' });
